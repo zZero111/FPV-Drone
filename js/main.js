@@ -2,7 +2,9 @@ import * as THREE from '../lib/three.module.min.js';
 import { PART_LISTS, PRESETS, DEFAULT_COLORS, defaultBuild, normalizeBuild, EXTRAS, LOOKS, PAINT_SCHEMES } from './parts.js';
 import { deriveSpec, Quad, PHYS_HZ, DEFAULT_TUNE, actualRate, qRot } from './sim.js';
 import { buildDroneModel } from './model.js';
-import { buildWorld, TRACKS } from './world.js';
+import { buildWorld, TRACKS, MAPS } from './world.js';
+import { TrickScorer, MEDALS, medalFor, trackMedals, Recorder, sampleAt, packGhost } from './game.js';
+import { VideoFX } from './fx.js';
 import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH, RADIO_RE } from './input.js';
 import { DroneAudio } from './audio.js';
 
@@ -13,8 +15,8 @@ const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t 
 
 // ---------------- persistent state ----------------
 const SAVE_KEY = 'fpvforge.v1';
-const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, view: 'fpv', staticFx: true };
-let state = { touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
+const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, map: 'valley', gameMode: 'race', look: 'digital', ghost: true, tiltComp: true, rateProfile: 'intermediate', view: 'fpv', staticFx: true };
+let state = { trackByMap: {}, chal: {}, ghosts: {}, touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s) {
@@ -33,15 +35,17 @@ const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state))
 const canvas = $('#gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const fx = new VideoFX(renderer);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 4000);
 let world = null; // built lazily on first flight
 const show = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(32, 1, 0.005, 50), yaw: 0.6, pitch: 0.42, zoom: 0.72, drag: null, model: null };
 {
   const s = show.scene;
   s.background = new THREE.Color('#12151b');
-  s.add(new THREE.HemisphereLight('#cfe3ff', '#20242c', 1.2));
+  s.add(new THREE.HemisphereLight('#e8eef8', '#20242c', 0.75));
   const key = new THREE.DirectionalLight('#ffffff', 2.4); key.position.set(2, 4, 3); s.add(key);
-  const rim = new THREE.DirectionalLight('#7fb2ff', 1.4); rim.position.set(-3, 2, -3); s.add(rim);
+  const rim = new THREE.DirectionalLight('#a9c8ff', 0.7); rim.position.set(-3, 2, -3); s.add(rim);
   const floor = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.02, 64), new THREE.MeshStandardMaterial({ color: '#161a21', roughness: 0.95, envMapIntensity: 0.1 }));
   floor.position.y = -0.01; s.add(floor); show.floor = floor;
   const grid = new THREE.GridHelper(2, 20, '#2c3440', '#232a33'); grid.position.y = 0.001; s.add(grid); show.grid = grid;
@@ -131,13 +135,13 @@ function renderStats() {
     cell('Flight time', `${st.flightMin.toFixed(1)} min`, 'mixed flying, 80% discharge') +
     cell('Top speed', `${(st.vmax * 3.6).toFixed(0)} km/h`, `${(st.vmax * 2.237).toFixed(0)} mph`) +
     cell('Peak current', `${st.peakAmps.toFixed(0)} A`, `${st.maxMotorA.toFixed(0)} A / motor`) +
-    cell(TRACKS[state.settings.track]?.sprint ? 'Best run' : 'Best lap', fmtTime(state.best[bestKey()]), (TRACKS[state.settings.track] || {}).name || 'no track');
+    cell('Best lap', fmtTime(state.best[bestKey()]), world ? ((world.tracks[world.track] || {}).name || 'no track') : ((TRACKS[state.settings.track] || {}).name || 'no track'));
   const w = $('#warnings');
   w.innerHTML = st.errors.map(e => `<div class="err">⛔ ${e}</div>`).join('') + st.warnings.map(e => `<div class="wrn">⚠️ ${e}</div>`).join('') +
     (st.errors.length + st.warnings.length === 0 ? '<div class="ok">✅ Balanced build. Ready to fly.</div>' : '');
   $('#flyBtn').classList.toggle('disabled', st.errors.length > 0);
 }
-const trackName = () => (TRACKS[state.settings.track] || {}).name || 'free';
+const trackName = () => world ? (world.map + '|' + ((world.tracks[world.track] || {}).name || 'free')) : ((TRACKS[state.settings.track] || {}).name || 'free');
 const bestKey = () => [trackName(), state.build.frame, state.build.motor, state.build.prop, state.build.battery, state.build.esc, state.build.camera].join('|');
 function onBuildChanged() {
   spec = deriveSpec(state.build);
@@ -230,6 +234,10 @@ function initTune() {
   slider(p, 'Gyro filter', 40, 400, 5, () => state.tune.gyroLpf, v => state.tune.gyroLpf = v, v => v + ' Hz');
   slider(p, 'Motor idle', 0.02, 0.12, 0.005, () => state.tune.idle, v => state.tune.idle = v, v => (v * 100).toFixed(1) + '%');
   slider(p, 'Angle mode limit', 20, 80, 1, () => state.tune.angleMax, v => state.tune.angleMax = v, v => v + '°');
+  const RP = { beginner: [[45, 380, 0.4], [45, 380, 0.4], [45, 300, 0.2]], intermediate: [[70, 670, 0.54], [70, 670, 0.54], [70, 540, 0]], pro: [[110, 900, 0.62], [110, 900, 0.62], [90, 700, 0.3]], cine: [[35, 420, 0.35], [35, 420, 0.35], [30, 280, 0.2]] };
+  const rp = $('#rateProfile'); rp.value = state.settings.rateProfile || 'intermediate';
+  rp.onchange = () => { state.settings.rateProfile = rp.value; if (RP[rp.value]) { const [r, p, y] = RP[rp.value]; state.tune.rates = { roll: [...r], pitch: [...p], yaw: [...y] }; initTune(); drawRates(); } save(); toast('Rates: ' + rp.options[rp.selectedIndex].text, 1200); };
+  const tcp = $('#tiltComp'); tcp.checked = state.tune.tiltComp !== false; tcp.onchange = () => { state.tune.tiltComp = tcp.checked; save(); };
   const tm = $('#thrMid'); tm.checked = state.tune.thrMidHover !== false; tm.onchange = () => { state.tune.thrMidHover = tm.checked; save(); };
   const am = $('#airmode'); am.checked = state.tune.airmode; am.onchange = () => { state.tune.airmode = am.checked; save(); };
   $('#resetTune').onclick = () => { state.tune = clone(DEFAULT_TUNE); initTune(); drawRates(); save(); toast('Tune reset to defaults'); };
@@ -274,9 +282,9 @@ function initControls() {
   chSel('#mapThr', 'thr'); chSel('#mapYaw', 'yaw'); chSel('#mapPitch', 'pitch'); chSel('#mapRoll', 'roll');
   // press-to-bind buttons
   const ASK = { thr: 'Push the THROTTLE stick UP', yaw: 'Push the YAW stick RIGHT', pitch: 'Push the PITCH stick UP (forward)', roll: 'Push the ROLL stick RIGHT',
-    arm: 'Press the button / flip the switch you want for ARM', mode: 'Press the button / flip the switch for FLIGHT MODE', reset: 'Press the button for RESET', view: 'Press the button for CAMERA VIEW' };
+    arm: 'Press the button / flip the switch you want for ARM', mode: 'Press the button / flip the switch for FLIGHT MODE', reset: 'Press the button for RESET', view: 'Press the button for CAMERA VIEW', rates: 'Press the button for LOW/HIGH RATES', turtle: 'Press the button for TURTLE (flip over)' };
   for (const b of $$('[data-bind]')) b.onclick = () => {
-    const what = b.dataset.bind, isSw = ['arm', 'mode', 'reset', 'view'].includes(what);
+    const what = b.dataset.bind, isSw = ['arm', 'mode', 'reset', 'view', 'rates', 'turtle'].includes(what);
     if (!input.findPad()) { toast('Connect a controller and press any button first', 2500); return; }
     b.textContent = '…'; $('#bindMsg').textContent = ASK[what] + ' (10 s)';
     input.startBind(what, isSw, r => {
@@ -307,7 +315,8 @@ function initControls() {
     el.value = `${P[key].kind}:${P[key].index}`;
     el.onchange = () => { const [k, i] = el.value.split(':'); P[key] = { kind: k, index: +i, thresh: 0.5 }; P.preset = 'custom'; input.setPadConfig(P); save(); showConflicts(); };
   };
-  swSel('#mapArm', 'arm'); swSel('#mapMode', 'mode'); swSel('#mapReset', 'reset'); swSel('#mapView', 'view');
+  for (const k of ['rates', 'turtle']) if (!P[k]) P[k] = clone(DEFAULT_PAD[k]);
+  swSel('#mapArm', 'arm'); swSel('#mapMode', 'mode'); swSel('#mapReset', 'reset'); swSel('#mapView', 'view'); swSel('#mapRates', 'rates'); swSel('#mapTurtle', 'turtle');
   $('#padPreset').value = P.preset || 'gamepad';
   $('#padPreset').onchange = e => { if (!PAD_PRESETS[e.target.value]) return; Object.assign(P, clone(PAD_PRESETS[e.target.value]), { preset: e.target.value }); input.setPadConfig(P); save(); initControls(); };
   $('#calBtn').onclick = () => {
@@ -333,8 +342,8 @@ function showConflicts() {
   const P = state.pad, uses = {};
   const note = (key, name) => (uses[key] = uses[key] || []).push(name);
   for (const ch of ['thr', 'yaw', 'pitch', 'roll']) note(P[ch].btn != null ? 'button:' + P[ch].btn : 'axis:' + P[ch].axis, ch);
-  for (const sw of ['arm', 'mode', 'reset', 'view']) if (P[sw]) note(P[sw].kind + ':' + P[sw].index, sw);
-  const NAMES = { thr: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll', arm: 'Arm', mode: 'Mode', reset: 'Reset', view: 'Camera' };
+  for (const sw of ['arm', 'mode', 'reset', 'view', 'rates', 'turtle']) if (P[sw]) note(P[sw].kind + ':' + P[sw].index, sw);
+  const NAMES = { thr: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll', arm: 'Arm', mode: 'Mode', reset: 'Reset', view: 'Camera', rates: 'Rates', turtle: 'Turtle' };
   const bad = Object.entries(uses).filter(([, v]) => v.length > 1);
   for (const row of $$('#tab-controls .map')) row.classList.remove('clash');
   bad.forEach(([, v]) => v.forEach(n => { const b = $(`[data-bind=${n}]`); if (b) b.closest('.map').classList.add('clash'); }));
@@ -431,10 +440,29 @@ function updateControlsTab() {
 }
 
 // ---------------- flying ----------------
+function disposeWorld() {
+  if (!world) return;
+  world.scene.traverse(o => { if (o.isMesh || o.isLine) { o.geometry && o.geometry.dispose(); } });
+  world = null;
+}
 function ensureWorld() {
-  if (world) return;
-  world = buildWorld(state.settings.quality);
+  if (world && world.map === state.settings.map) return;
+  disposeWorld();
+  world = buildWorld(state.settings.quality, state.settings.map);
   world.scene.environment = ENV_MAP;
+  // challenge target marker (landing pads / finish zones)
+  {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; g.add(ring);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.85, 48), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
+    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.01; g.add(disc);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 60, 8, 1, true), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.35, depthWrite: false }));
+    beam.position.y = 30; g.add(beam);
+    g.visible = false; world.scene.add(g); world.target = g;
+  }
+  if (flyModel) world.scene.add(flyModel.group);
+  if (ghostModel) world.scene.add(ghostModel.group);
   for (const g of world.tracks.flatMap(t => t.gates)) {
     const m = new THREE.Mesh(g.round ? new THREE.CircleGeometry(g.round, 32) : new THREE.PlaneGeometry(g.w, g.h), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...g.right), new THREE.Vector3(...g.up), new THREE.Vector3(-g.fwd[0], -g.fwd[1], -g.fwd[2]));
@@ -448,17 +476,39 @@ function ensureWorld() {
   ss.innerHTML = world.spots.map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
   ss.onchange = () => { startAt = world.spots[+ss.value]; resetQuad(); togglePause(false); toast(startAt.name, 1500); };
   const ts = $('#trackSel');
-  ts.innerHTML = world.tracks.map((t, i) => `<option value="${i}">${t.name} · ${t.gates.length} gates${t.sprint ? ' · sprint' : ''}</option>`).join('') + '<option value="-1">Free flight (no gates)</option>';
+  ts.innerHTML = world.tracks.map((t, i) => t.hidden ? '' : `<option value="${i}">${t.name} · ${t.gates.length} gates${t.sprint ? ' · sprint' : ''}</option>`).join('');
   ts.onchange = () => { selectTrack(+ts.value); resetQuad(); togglePause(false); };
-  selectTrack(state.settings.track, true);
+  const saved = state.trackByMap[world.map];
+  setGameMode(state.settings.gameMode === 'challenge' ? 'race' : state.settings.gameMode, true, saved ?? world.tracks.findIndex(t => !t.hidden));
+  renderChallengeList();
+}
+function changeMap(id) {
+  if (id === state.settings.map && world) return;
+  state.settings.map = id; save();
+  chal = null; $('#chalResult').classList.remove('on');
+  ensureWorld(); resetQuad(); toast(MAPS[id].name, 1500);
+}
+// ---------------------------------------------------------------- game modes
+function setGameMode(m, quiet, trackIdx) {
+  state.settings.gameMode = m; save();
+  $$('#modeTabs button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $$('.modePanel').forEach(p => p.classList.toggle('on', p.dataset.m === m));
+  if (m !== 'challenge') { chal = null; world.target.visible = false; }
+  if (m === 'race') {
+    let i = trackIdx ?? state.trackByMap[world.map] ?? 0;
+    if (!world.tracks[i] || world.tracks[i].hidden) i = world.tracks.findIndex(t => !t.hidden);
+    selectTrack(i, quiet);
+  } else if (m !== 'challenge') { world.setTrack(-1); lap.next = 0; startAt = startAt && world.spots.includes(startAt) ? startAt : world.spots[0]; }
+  scorer.reset();
+  document.body.classList.toggle('freestyle', m === 'freestyle');
 }
 function selectTrack(i, quiet) {
   if (i >= world.tracks.length) i = 0;
-  state.settings.track = i; save();
+  state.settings.track = i; if (world.tracks[i] && !world.tracks[i].hidden) state.trackByMap[world.map] = i; save();
   world.setTrack(i);
   $('#trackSel').value = String(i);
   const t = world.tracks[i];
-  $('#trackAbout').textContent = t ? t.about : 'Explore anywhere. Pick a spot below.';
+  if (t) { const md = trackMedals(t); $('#trackAbout').innerHTML = `${t.about}<br><span class="medals">🥇 ${md[0]}s · 🥈 ${md[1]}s · 🥉 ${md[2]}s · best ${fmtTime(state.best[bestKey()])}</span>`; }
   if (t) startAt = t.spot;
   if (!quiet) toast(t ? t.name : 'Free flight', 1500);
 }
@@ -471,6 +521,11 @@ function startFlying() {
   if (flyModel) { world.scene.remove(flyModel.group); flyModel.dispose(); }
   flyModel = buildDroneModel(spec, state.build.colors, state.build.looks, state.build.extras);
   world.scene.add(flyModel.group);
+  if (ghostModel) { world.scene.remove(ghostModel.group); ghostModel.dispose(); }
+  ghostModel = buildDroneModel(spec, { frame: '#9ff', motor: '#9ff', prop: '#9ff', battery: '#9ff', canopy: '#9ff' }, { propStyle: 'translucent' }, {});
+  ghostModel.group.traverse(o => { if (o.isMesh || o.isSprite) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.28; o.material.depthWrite = false; o.castShadow = false; } });
+  ghostModel.group.visible = false; world.scene.add(ghostModel.group);
+  applyRates();
   blob.visible = state.settings.quality !== 'high';
   resetQuad();
   mode = 'fly'; paused = false;
@@ -481,19 +536,114 @@ function startFlying() {
   input.tiltZero = null;
   audio.start(); audio.on = state.settings.sound;
   try { if (matchMedia('(pointer: coarse)').matches && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { })).catch(() => { }); } catch (e) { }
-  if (!state.seenHelp2) { $('#help').classList.add('on'); state.seenHelp2 = true; save(); }
+  if (!state.seenHelp3) { $('#help').classList.add('on'); state.seenHelp3 = true; save(); }
   resize();
 }
-let startAt = null, respawnT = 0;
+let startAt = null, respawnT = 0, ghostModel = null, chal = null, lowRates = false, replay = null, prevPos = null;
+const scorer = new TrickScorer();
+const ghostRec = new Recorder(15, 240), replayRec = new Recorder(30, 60);
+function applyRates() { if (quad) quad.rateMul = lowRates ? 0.6 : 1; const b = $('#ratesBtn'); if (b) b.textContent = lowRates ? 'RATES LO' : 'RATES HI'; }
 function resetQuad() {
   const sp = startAt || world.spots[0];
-  quad.reset([sp.pos[0], world.height(sp.pos[0], sp.pos[2]) + 0.03, sp.pos[2]], sp.yaw);
+  quad.reset([sp.pos[0], Math.max(world.height(sp.pos[0], sp.pos[2]), sp.pos[1] || 0) + 0.03, sp.pos[2]], sp.yaw);
   quad.mode = quad.mode || state.settings.mode;
   quad._crashShown = false; quad._failShown = false; respawnT = 0;
   lap = { next: 0, running: false, start: 0, last: null, count: 0, respawn: null };
-  chase.init = false;
+  chase.init = false; prevPos = null;
   updateGatePortals();
+  if (chal) { chal.t = 0; chal.started = false; chal.done = false; chal.gaps = new Set(); chal.hold = 0; scorer.reset(); }
+  applyRates();
 }
+// ---------------------------------------------------------------- challenges
+function renderChallengeList() {
+  const box = $('#chalList'); if (!box) return;
+  box.innerHTML = world.challenges.map((c, i) => {
+    const b = state.chal[c.id]; const m = b ? b.medal : -1;
+    const best = b ? (c.type === 'score' ? b.best + ' pts' : fmtTime(b.best)) : '—';
+    return `<button class="chal" data-i="${i}"><span class="cm">${m >= 0 && m < 3 ? MEDALS[m] : m === 3 ? '✔️' : '⬜'}</span><span><b>${c.name}</b><br><small>${c.about}</small><br><small class="muted">Best: ${best} · 🥇 ${c.type === 'score' ? c.medals[0] + ' pts' : c.medals[0] + 's'}</small></span></button>`;
+  }).join('') || '<div class="muted">No challenges on this map.</div>';
+  for (const b of $$('#chalList .chal')) b.onclick = () => startChallenge(world.challenges[+b.dataset.i]);
+}
+function startChallenge(c) {
+  setGameMode('challenge', true);
+  chal = { c, t: 0, started: false, done: false, gaps: new Set(), hold: 0 };
+  $('#chalResult').classList.remove('on');
+  if (c.type === 'track') { const i = world.tracks.findIndex(t => t.name === c.track); world.setTrack(i); state.settings.track = i; startAt = world.tracks[i].spot; }
+  else { world.setTrack(-1); startAt = { name: c.name, pos: c.start.pos, yaw: c.start.yaw }; }
+  world.target.visible = c.type === 'reach' || c.type === 'land';
+  if (world.target.visible) {
+    const [tx, tz] = c.target, ty = c.targetY ?? world.height(tx, tz);
+    world.target.position.set(tx, ty + 0.03, tz); world.target.scale.setScalar(c.radius);
+  }
+  togglePause(false); resetQuad();
+  if (!quad.armed && quad.mode !== 'easy') toast('Arm and go! The timer starts when you take off', 2500); else toast(c.name + ': ' + c.about, 3000);
+}
+function finishChallenge(val) {
+  if (!chal || chal.done) return;
+  chal.done = true;
+  const c = chal.c, m = medalFor(c, val), prev = state.chal[c.id];
+  const better = !prev || (c.type === 'score' ? val > prev.best : val < prev.best);
+  if (better) state.chal[c.id] = { best: c.type === 'score' ? Math.round(val) : val, medal: m };
+  save(); renderChallengeList();
+  const txt = c.type === 'score' ? `${Math.round(val)} points` : fmtTime(val);
+  $('#chalResTitle').textContent = m < 3 ? `${MEDALS[m]} ${['Gold', 'Silver', 'Bronze'][m]}!` : 'Finished';
+  $('#chalResBody').innerHTML = `<b>${c.name}</b><br>${txt}${better && prev ? '<br>New personal best!' : ''}<br><small class="muted">🥇 ${c.medals[0]} · 🥈 ${c.medals[1]} · 🥉 ${c.medals[2]}${c.type === 'score' ? ' pts' : ' s'}</small>`;
+  $('#chalResult').classList.add('on');
+  input.rumble(0.5, 200);
+}
+function failChallenge(msg) {
+  if (!chal || chal.done) return;
+  toast(msg + ' · restarting', 1800);
+  setTimeout(() => { if (chal && !chal.done) resetQuad(); }, 1500);
+  chal.done = true; setTimeout(() => { if (chal) chal.done = false; }, 1500);
+}
+function updateChallenge(dt) {
+  if (!chal || chal.done) return;
+  const c = chal.c;
+  if (!chal.started && (quad.armed && (!quad.contactNow || Math.hypot(...quad.v) > 0.6))) chal.started = true;
+  if (chal.started && c.type !== 'track') chal.t += dt;
+  if (quad.crashed && c.type !== 'score') { failChallenge('Crashed'); return; }
+  const d2 = c.target ? Math.hypot(quad.p[0] - c.target[0], quad.p[2] - c.target[1]) : 0;
+  if (c.type === 'reach' && chal.started && quad.contactNow && d2 <= c.radius) finishChallenge(chal.t);
+  if (c.type === 'land' && chal.started) {
+    const up = qRot(quad.q, 0, 1, 0, [0, 0, 0])[1];
+    if (quad.contactNow && d2 <= c.radius && Math.hypot(...quad.v) < 0.8 && up > 0.85) { chal.hold += dt; if (chal.hold > 0.6) finishChallenge(chal.t); }
+    else chal.hold = 0;
+  }
+  if (c.type === 'gaps' && scorer.lastGap) { chal.gaps.add(scorer.lastGap); scorer.lastGap = null; if (chal.gaps.size >= c.count) finishChallenge(chal.t); }
+  if (c.type === 'score' && chal.started && chal.t >= c.time) { scorer.bank(); finishChallenge(scorer.total); }
+}
+function challengeHud() {
+  const el = $('#chalHud');
+  if (!chal) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const c = chal.c;
+  let line = '';
+  if (c.type === 'score') line = `${Math.max(0, c.time - chal.t).toFixed(1)}s left · ${scorer.total} pts`;
+  else if (c.type === 'gaps') line = `${fmtTime(chal.t)} · gaps ${chal.gaps.size}/${c.count}`;
+  else if (c.type === 'track') line = lap.running ? fmtTime(quad.time - lap.start) : 'Fly through ring 1';
+  else line = fmtTime(chal.t) + (c.target ? ` · ${Math.hypot(quad.p[0] - c.target[0], quad.p[2] - c.target[1]).toFixed(0)}m to go` : '');
+  el.innerHTML = `<b>${c.name}</b><br>${line}`;
+}
+
+// ---------------------------------------------------------------- replays
+function startReplay() {
+  if (replayRec.s.length < 10) { toast('Fly a bit first: nothing recorded yet', 2000); return; }
+  replay = { t: replayRec.s[0][0], t0: replayRec.s[0][0], t1: replayRec.s[replayRec.s.length - 1][0], speed: 1, playing: true, cam: 'chase', orbit: 0 };
+  replay.data = replayRec.s.slice();
+  replay.t = Math.max(replay.t0, replay.t1 - 20);
+  togglePause(false); document.body.classList.add('replaying');
+  $('#rpSlider').min = replay.t0; $('#rpSlider').max = replay.t1; $('#rpSlider').step = 0.01;
+  updateReplayUI();
+}
+function stopReplay() { replay = null; document.body.classList.remove('replaying'); chase.init = false; }
+function updateReplayUI() {
+  if (!replay) return;
+  $('#rpPlay').textContent = replay.playing ? '❚❚' : '▶';
+  $('#rpSpeed').textContent = replay.speed + '×';
+  $$('#rpCams button').forEach(b => b.classList.toggle('on', b.dataset.c === replay.cam));
+}
+
 function backToGarage() {
   mode = 'garage'; input.enabled = false;
   document.body.classList.remove('flying', 'paused');
@@ -531,7 +681,9 @@ function handleActions() {
     if (a === 'view') cycleView();
     if (a === 'mode') cycleMode();
     if (a === 'menu') togglePause();
+    if (a === 'rates') { lowRates = !lowRates; applyRates(); toast(lowRates ? 'Low rates (60%)' : 'High rates', 900); }
   }
+  turtleHeld = input.turtleHeld || turtleBtnHeld;
   // switch-style arm / mode from a controller
   const o = input.out;
   if (o.source === 'pad' || o.armSw !== undefined) {
@@ -563,19 +715,23 @@ function checkGates(prev, cur) {
   // respawn point: a few metres before this gate (or above a dive gate)
   if (g.fwd[1] === 0) lap.respawn = { pos: [g.c[0] - g.fwd[0] * 4, g.c[1], g.c[2] - g.fwd[2] * 4], yaw: Math.atan2(-g.fwd[0], -g.fwd[2]) };
   else lap.respawn = { pos: [g.c[0], g.c[1] + 2, g.c[2] + 3], yaw: 0 };
+  input.rumble(0.25, 60); if (state.touch.vibrate && navigator.vibrate && input.out.source === 'touch') navigator.vibrate(15);
+  const medalTxt = lt => { const md = trackMedals(T); const m = lt <= md[0] ? 0 : lt <= md[1] ? 1 : lt <= md[2] ? 2 : -1; return m >= 0 ? ' ' + MEDALS[m] : ''; };
+  const lapDone = lt => {
+    const k = bestKey(), isBest = !state.best[k] || lt < state.best[k];
+    if (isBest) { state.best[k] = lt; state.ghosts[k] = packGhost(ghostRec.s.map(r => [r[0] - lap.start, ...r.slice(1)])); try { save(); } catch (e) { } }
+    if (chal && chal.c.type === 'track') finishChallenge(lt);
+    else toast(`${isBest ? 'NEW BEST ' : ''}${T.sprint ? 'FINISH' : 'LAP'} ${fmtTime(lt)}${medalTxt(lt)}`, 2600);
+  };
   if (T && T.sprint && lap.next === N - 1 && lap.running) {
-    const lt = now - lap.start, k = bestKey();
-    if (!state.best[k] || lt < state.best[k]) { state.best[k] = lt; save(); toast(`FINISH! NEW BEST ${fmtTime(lt)}`, 3000); } else toast(`Finish ${fmtTime(lt)}`, 2500);
+    const lt = now - lap.start; lapDone(lt);
     lap.running = false; lap.last = lt; lap.next = 0; updateGatePortals(); return;
   }
-  if (T && T.sprint && lap.next === 0) { lap.running = true; lap.start = now; toast('GO!', 800); }
+  if (T && T.sprint && lap.next === 0) { lap.running = true; lap.start = now; ghostRec.clear(); toast('GO!', 800); }
   else if (lap.next === 0) {
-    if (lap.running) {
-      const lt = now - lap.start; lap.last = lt; lap.count++;
-      const k = bestKey();
-      if (!state.best[k] || lt < state.best[k]) { state.best[k] = lt; save(); toast(`NEW BEST LAP ${fmtTime(lt)}`, 2500); } else toast(`Lap ${fmtTime(lt)}`, 2000);
-    } else toast('Lap started', 900);
-    lap.running = true; lap.start = now;
+    if (lap.running) { const lt = now - lap.start; lap.last = lt; lap.count++; lapDone(lt); }
+    else toast('Lap started', 900);
+    lap.running = true; lap.start = now; ghostRec.clear();
   }
   lap.next = (lap.next + 1) % N;
   updateGatePortals();
@@ -584,7 +740,51 @@ function checkGates(prev, cur) {
 const chase = { pos: new THREE.Vector3(), init: false };
 const tmpQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion(), v3 = new THREE.Vector3(), v3b = new THREE.Vector3();
 let physAcc = 0, osdT = 0, buzzT = 0.6;
+function replayFrame(dt) {
+  input.update(dt); input.takeActions();
+  const r = replay;
+  if (r.playing) { r.t += dt * r.speed; if (r.t >= r.t1) { r.t = r.t1; r.playing = false; updateReplayUI(); } }
+  $('#rpSlider').value = r.t;
+  $('#rpTime').textContent = fmtTime(r.t - r.t0) + ' / ' + fmtTime(r.t1 - r.t0);
+  const sm = sampleAt(r.data, r.t);
+  const p = [sm[1], sm[2], sm[3]], q = [sm[4], sm[5], sm[6], sm[7]];
+  flyModel.group.position.set(...p); flyModel.group.quaternion.set(q[1], q[2], q[3], q[0]);
+  flyModel.update([sm[8] || 0, sm[9] || 0, sm[10] || 0, sm[11] || 0], dt * r.speed);
+  flyModel.group.visible = r.cam !== 'fpv';
+  ghostModel.group.visible = false;
+  if (r.cam === 'fpv') {
+    const cp = qRot(q, spec.cam.pos[0], spec.cam.pos[1], spec.cam.pos[2], [0, 0, 0]);
+    camera.position.set(p[0] + cp[0], p[1] + cp[1], p[2] + cp[2]);
+    tmpQ.set(q[1], q[2], q[3], q[0]); tiltQ.setFromAxisAngle(v3.set(1, 0, 0), spec.cam.tilt); camera.quaternion.copy(tmpQ).multiply(tiltQ);
+    const hf = state.settings.fov * Math.PI / 180; camera.fov = Math.min(150, 2 * Math.atan(Math.tan(hf / 2) / camera.aspect) * 180 / Math.PI); camera.near = 0.01;
+  } else if (r.cam === 'chase') {
+    const fw = qRot(q, 0, 0, -1, [0, 0, 0]); let fx2 = fw[0], fz = fw[2]; const l = Math.hypot(fx2, fz) || 1; fx2 /= l; fz /= l;
+    v3.set(p[0] - fx2 * (0.4 + spec.wheelbase * 4), p[1] + 0.25 + spec.wheelbase, p[2] - fz * (0.4 + spec.wheelbase * 4));
+    if (!chase.init) { chase.pos.copy(v3); chase.init = true; } chase.pos.lerp(v3, 1 - Math.exp(-dt * 6 * r.speed));
+    camera.position.copy(chase.pos); camera.lookAt(p[0], p[1], p[2]); camera.fov = 70; camera.near = 0.02;
+  } else if (r.cam === 'orbit') {
+    r.orbit += dt * 0.5; const d = 1.2 + spec.wheelbase * 6;
+    camera.position.set(p[0] + Math.cos(r.orbit) * d, p[1] + d * 0.35, p[2] + Math.sin(r.orbit) * d); camera.lookAt(p[0], p[1], p[2]); camera.fov = 55; camera.near = 0.02;
+  } else { // tripod: a fixed camera that pans to follow, moving on when the quad gets far away
+    if (!r.tri || Math.hypot(p[0] - r.tri[0], p[2] - r.tri[2]) > 45) { const fw = qRot(q, 0, 0, -1, [0, 0, 0]); r.tri = [p[0] + fw[0] * 25 + 6, 0, p[2] + fw[2] * 25 + 6]; r.tri[1] = Math.max(world.height(r.tri[0], r.tri[2]), world.water) + 1.5; }
+    camera.position.set(...r.tri); camera.lookAt(p[0], p[1], p[2]);
+    const d = Math.hypot(p[0] - r.tri[0], p[1] - r.tri[1], p[2] - r.tri[2]); camera.fov = Math.max(10, Math.min(60, 900 / Math.max(5, d))); camera.near = 0.05;
+  }
+  camera.updateProjectionMatrix();
+  world.sun.position.set(p[0] + 60, 120, p[2] + 40); world.sun.target.position.set(p[0], 0, p[2]);
+  input.draw();
+  renderView(r.cam === 'fpv', Math.hypot(...(sm.length > 12 ? [sm[12], sm[13], sm[14]] : [0, 0, 0])), 0);
+}
+// render through the goggle effects (FPV) or straight to screen
+function renderView(isFpv, speed, breakup) {
+  const look = state.settings.look;
+  if (isFpv && look !== 'clean') fx.render(world.scene, camera, { look, blur: Math.max(0, Math.min(1, (speed - 12) / 40)), breakup });
+  else renderer.render(world.scene, camera);
+  const ro = $('#recOsd');
+  ro.style.display = isFpv && look !== 'clean' && !replay ? 'block' : 'none';
+}
 function flyFrame(dt) {
+  if (replay) return replayFrame(dt);
   input.update(dt);
   handleActions();
   const o = input.out;
@@ -611,6 +811,13 @@ function flyFrame(dt) {
     while (physAcc >= h && n < 60) { quad.step(h, world); physAcc -= h; n++; }
     if (n >= 60) physAcc = 0;
     checkGates(prev, quad.p);
+    if (state.settings.gameMode === 'freestyle' || (chal && (chal.c.type === 'score' || chal.c.type === 'gaps'))) scorer.update(quad, world, dt, prevPos || prev);
+    prevPos = quad.p.slice();
+    updateChallenge(dt);
+    // recordings: replay buffer (always) + ghost of the current lap
+    replayRec.tick(dt, quad.time, quad, [quad.mw[0], quad.mw[1], quad.mw[2], quad.mw[3], quad.v[0], quad.v[1], quad.v[2]]);
+    if (lap.running) ghostRec.tick(dt, quad.time, quad);
+    quad.turtle = turtleHeld && !quad.armed && !quad.crashed;
     // water: electronics + water = dead quad
     if (!quad.crashed && quad.p[1] < world.water + 0.02 && world.height(quad.p[0], quad.p[2]) < world.water) { quad.crashed = true; quad.armed = false; quad.crashMsg = 'SPLASHED'; quad.v = quad.v.map(x => x * 0.2); }
     if (quad.p[1] < world.water) { for (let i = 0; i < 3; i++) quad.v[i] *= 0.9; quad.w = quad.w.map(x => x * 0.9); }
@@ -625,6 +832,13 @@ function flyFrame(dt) {
   flyModel.group.position.set(quad.p[0], quad.p[1], quad.p[2]);
   flyModel.group.quaternion.set(q[1], q[2], q[3], q[0]);
   flyModel.update(quad.mw, dt);
+  // ghost of the best lap
+  const gd = state.settings.ghost && lap.running && world.track >= 0 ? state.ghosts[bestKey()] : null;
+  if (gd && gd.length) {
+    const sm = sampleAt(gd, quad.time - lap.start);
+    ghostModel.group.position.set(sm[1], sm[2], sm[3]); ghostModel.group.quaternion.set(sm[5], sm[6], sm[7], sm[4]);
+    ghostModel.update([900, 900, 900, 900], dt); ghostModel.group.visible = quad.time - lap.start <= gd[gd.length - 1][0];
+  } else ghostModel.group.visible = false;
   // camera
   const view = state.settings.view;
   const aspect = camera.aspect;
@@ -670,7 +884,26 @@ function flyFrame(dt) {
   input.setCenterThrottle(quad.mode === 'easy');
   input.easySteer = state.tune.easySteer !== false;
   input.showSticks = state.settings.sticks; input.draw();
-  renderer.render(world.scene, camera);
+  // analog video breaks up with range from the start point and when crashed
+  const sp = startAt || world.spots[0], range = Math.hypot(quad.p[0] - sp.pos[0], quad.p[1] - (sp.pos[1] || 0), quad.p[2] - sp.pos[2]);
+  const breakup = state.settings.look === 'analog' ? Math.min(1, Math.max(0, (range - 220) / 380) + staticT * 0.8) : 0;
+  renderView(view === 'fpv', Math.hypot(...quad.v), breakup);
+  if (view === 'fpv' && state.settings.look !== 'clean') {
+    const t = quad.flightTime, mm = String(Math.floor(t / 60)).padStart(2, '0'), ss = String(Math.floor(t % 60)).padStart(2, '0');
+    $('#recOsd').innerHTML = state.settings.look === 'analog' ? `<span>CH 5 · 5.8G · 400mW</span><span>RSSI ${'▮'.repeat(Math.max(1, Math.round(5 * (1 - breakup))))}${'▯'.repeat(5 - Math.max(1, Math.round(5 * (1 - breakup))))}</span>` : `<span class="rec">● REC ${mm}:${ss}</span><span>HD 1080p · 60fps · ${(28 + 12 * Math.random()).toFixed(0)}ms</span>`;
+  }
+  freestyleHud(); challengeHud();
+  $('#turtleBtn').style.display = !quad.armed && !quad.crashed && quad.grounded && qRot(quad.q, 0, 1, 0, [0, 0, 0])[1] < 0 ? 'block' : 'none';
+}
+function freestyleHud() {
+  const el = $('#trickHud');
+  if (state.settings.gameMode !== 'freestyle' && !(chal && chal.c.type === 'score')) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const now = performance.now();
+  const recent = scorer.events.filter(e => now - e.t < 2500).map(e => `<div class="ev">${e.name} <b>+${e.pts}</b></div>`).join('');
+  const combo = scorer.combo.length ? `<div class="combo">COMBO ×${scorer.mult.toFixed(2)} · ${Math.round(scorer.comboPts * scorer.mult)}</div>` : '';
+  const bank = scorer.lastBank && now - scorer.lastBank.t < 1500 ? `<div class="bank">+${scorer.lastBank.pts}</div>` : scorer.lastBail && now - scorer.lastBail.t < 1500 ? `<div class="bail">BAILED −${scorer.lastBail.pts}</div>` : '';
+  el.innerHTML = `<div class="score">${scorer.total.toLocaleString()}</div>${combo}${bank}${recent}${scorer.proxNow ? '<div class="prox">PROXIMITY</div>' : ''}`;
 }
 // on-screen pointer to the next gate: a marker when it's on screen, an edge arrow when it isn't
 function updateGateMarker() {
@@ -695,7 +928,9 @@ function updateGateMarker() {
     ar.dataset.d = `${lap.next + 1}`;
   }
 }
+let turtleHeld = false;
 function updateOSD(o) {
+  if (state.settings.gameMode === 'freestyle') { const k = 'fs|' + world.map; if (scorer.total > (state.best[k] || 0)) { state.best[k] = scorer.total; } }
   const s = spec, cellV = quad.vbatt / s.cells;
   const spd = Math.hypot(...quad.v) * 3.6;
   const amps = quad.Ibatt;
@@ -768,6 +1003,24 @@ function loop(t) {
 
 // fly-mode buttons
 $('#armBtn').onclick = () => doArm(!quad.armed);
+let turtleBtnHeld = false;
+{ const tb = $('#turtleBtn'); tb.addEventListener('pointerdown', e => { turtleBtnHeld = true; e.preventDefault(); }); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) tb.addEventListener(ev, () => turtleBtnHeld = false); }
+$('#ratesBtn').onclick = () => { lowRates = !lowRates; applyRates(); };
+$('#replayBtn').onclick = startReplay;
+$('#rpExit').onclick = stopReplay;
+$('#rpPlay').onclick = () => { if (!replay) return; if (replay.t >= replay.t1) replay.t = replay.t0; replay.playing = !replay.playing; updateReplayUI(); };
+$('#rpSpeed').onclick = () => { if (!replay) return; const sp = [0.25, 0.5, 1, 2]; replay.speed = sp[(sp.indexOf(replay.speed) + 1) % sp.length]; updateReplayUI(); };
+$('#rpSlider').oninput = e => { if (replay) { replay.t = +e.target.value; replay.playing = false; updateReplayUI(); } };
+for (const b of $$('#rpCams button')) b.onclick = () => { if (replay) { replay.cam = b.dataset.c; replay.tri = null; chase.init = false; updateReplayUI(); } };
+for (const b of $$('#modeTabs button')) b.onclick = () => { setGameMode(b.dataset.m); if (b.dataset.m !== 'challenge') { resetQuad(); } };
+$('#mapSel').innerHTML = Object.entries(MAPS).map(([k, m]) => `<option value="${k}">${m.name}: ${m.about}</option>`).join('');
+$('#mapSel').value = state.settings.map;
+$('#mapSel').onchange = e => changeMap(e.target.value);
+$('#lookSel').value = state.settings.look; $('#lookSel').onchange = e => { state.settings.look = e.target.value; save(); };
+$('#ghostChk').checked = state.settings.ghost; $('#ghostChk').onchange = e => { state.settings.ghost = e.target.checked; save(); };
+$('#chalRetry').onclick = () => { if (chal) startChallenge(chal.c); };
+$('#chalMenu').onclick = () => { $('#chalResult').classList.remove('on'); togglePause(true); setGameMode('challenge', true); };
+$('#chalClose').onclick = () => { $('#chalResult').classList.remove('on'); };
 $('#modeBtn').onclick = cycleMode;
 $('#viewBtn').onclick = cycleView;
 $('#resetBtn').onclick = resetQuad;
@@ -796,4 +1049,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { aud
 initGarage();
 resize();
 requestAnimationFrame(loop);
-window.__fpv = { get quad() { return quad; }, get spec() { return spec; }, get world() { return world; }, state, startFlying, input };
+window.__fpv = { get quad() { return quad; }, get spec() { return spec; }, get world() { return world; }, get chal() { return chal; }, state, startFlying, input, scorer };

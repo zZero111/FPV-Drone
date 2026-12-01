@@ -47,6 +47,25 @@ const glowTex = () => canvasTexture('glow', 64, (x, s) => {
   x.fillStyle = g; x.fillRect(0, 0, s, s);
 });
 
+// spinning-prop blur: faint blade-shaped streaks, brighter tips, transparent hub
+function propBlurTex(blades) {
+  return canvasTexture('blur' + blades, 256, (x, s) => {
+    const c = s / 2; x.clearRect(0, 0, s, s);
+    for (let a = 0; a < 360; a += 1) {
+      const ph = (a / 360 * blades) % 1, k = Math.pow(Math.max(0, Math.cos(ph * Math.PI * 2)), 6) * 0.55 + 0.25;
+      const g = x.createLinearGradient(c, c, c + Math.cos(a * Math.PI / 180) * c, c + Math.sin(a * Math.PI / 180) * c);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.22, `rgba(255,255,255,${0.15 * k})`); g.addColorStop(0.85, `rgba(255,255,255,${0.55 * k})`); g.addColorStop(0.96, `rgba(255,255,255,${0.9 * k})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.strokeStyle = g; x.lineWidth = 3; x.beginPath(); x.moveTo(c, c); x.lineTo(c + Math.cos(a * Math.PI / 180) * c, c + Math.sin(a * Math.PI / 180) * c); x.stroke();
+    }
+  });
+}
+function decalTex(text, color) {
+  return canvasTexture('decal' + text + color, 256, (x, s) => {
+    x.clearRect(0, 0, s, s); x.font = 'italic 900 64px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = 'rgba(0,0,0,.35)'; x.fillText(text, s / 2 + 3, s / 2 + 3); x.fillStyle = color; x.fillText(text, s / 2, s / 2);
+  });
+}
+
 // ---------- geometry helpers ----------
 function roundedRect(w, h, r) {
   const s = new THREE.Shape(), x = -w / 2, y = -h / 2; r = Math.min(r, w / 2, h / 2);
@@ -82,7 +101,7 @@ export function buildDroneModel(spec, colors, looksIn, extrasIn) {
   // materials
   let frameMat;
   if (looks.finish === 'painted') frameMat = phys(colors.frame, { roughness: 0.35, metalness: 0.05, clearcoat: 0.8, clearcoatRoughness: 0.2 });
-  else frameMat = phys(colors.frame, { map: looks.finish === 'forged' ? forgedTex() : carbonTex(), roughness: looks.finish === 'matte' ? 0.8 : 0.45, metalness: 0.1, clearcoat: looks.finish === 'matte' ? 0 : 0.6, clearcoatRoughness: 0.3, envMapIntensity: 0.35 });
+  else frameMat = phys(colors.frame, { map: looks.finish === 'forged' ? forgedTex() : carbonTex(), roughness: looks.finish === 'matte' ? 0.85 : 0.55, metalness: 0.05, clearcoat: looks.finish === 'matte' ? 0 : 0.15, clearcoatRoughness: 0.45, envMapIntensity: 0.15 });
   const edgeMat = std('#0c0c0c', 0.6, 0.2);
   const tpu = std(colors.canopy, 0.85, 0);
   const bell = looks.bellStyle === 'chrome' ? std('#e8e8ea', 0.08, 1) : looks.bellStyle === 'matte' ? std(colors.motor, 0.7, 0.2) : std(colors.motor, 0.25, 0.85);
@@ -128,6 +147,19 @@ export function buildDroneModel(spec, colors, looksIn, extrasIn) {
     add(plate(s, armT * 0.5), frameMat, 0, standH, 0);
     const sg = new THREE.CylinderGeometry(0.0022, 0.0022, standH, 8);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(sg, std('#b03030', 0.3, 0.8), sx * plateW * 0.32, standH / 2, sz * plateL * 0.3);
+    // button-head screws (anodised in the motor colour)
+    const screwG = new THREE.CylinderGeometry(0.0027, 0.003, 0.0016, 12), screwM = std(colors.motor, 0.25, 0.9), hexM = std('#111', 0.5, 0.3);
+    const screw = (x, y, z) => { add(screwG, screwM, x, y, z); add(new THREE.CylinderGeometry(0.0011, 0.0011, 0.0018, 6), hexM, x, y + 0.0002, z); };
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { screw(sx * plateW * 0.32, standH + armT * 0.5 + 0.0012, sz * plateL * 0.3); screw(sx * plateW * 0.32, armT / 2 + 0.0009, sz * plateL * 0.3 + sz * 0.006); }
+    // frame decals on the arms
+    if (W > 0.1) {
+      const dm = new THREE.MeshBasicMaterial({ map: decalTex('FORGE', '#ffffff'), transparent: true, depthWrite: false });
+      motorsF.forEach((p, i) => {
+        if (i < 2) return; // rear arms only
+        const L = Math.hypot(p[0], p[2]), d = add(new THREE.PlaneGeometry(L * 0.42, L * 0.42), dm, p[0] * 0.55, armT / 2 + 0.0006, p[2] * 0.55);
+        d.rotation.x = -Math.PI / 2; d.rotation.z = Math.atan2(-p[2], p[0]);
+      });
+    }
   }
   // ---- electronics stack: two boards, chips, capacitor
   {
@@ -232,7 +264,7 @@ export function buildDroneModel(spec, colors, looksIn, extrasIn) {
   const propOpacity = looks.propStyle === 'solid' ? 1 : 0.78;
   const bladeMat = new THREE.MeshStandardMaterial({ color: colors.prop, roughness: 0.35, metalness: 0.05, transparent: propOpacity < 1, opacity: propOpacity, side: THREE.DoubleSide,
     emissive: looks.propStyle === 'neon' ? colors.prop : '#000000', emissiveIntensity: looks.propStyle === 'neon' ? 0.9 : 0 });
-  const discMat = new THREE.MeshBasicMaterial({ color: colors.prop, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const discMat = new THREE.MeshBasicMaterial({ color: colors.prop, map: propBlurTex(P.prop.blades), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const nb = P.prop.blades, r0 = Math.max(0.0035, br * 0.38);
   const chord = R * (nb >= 4 ? 0.2 : nb === 3 ? 0.22 : 0.18);
   const bladeShape = new THREE.Shape();
@@ -264,7 +296,7 @@ export function buildDroneModel(spec, colors, looksIn, extrasIn) {
     }
     add(new THREE.CylinderGeometry(r0 * 1.05, r0 * 1.15, 0.005, 16), bladeMat, 0, 0, 0, hub);
     add(new THREE.CylinderGeometry(r0 * 0.6, r0 * 0.75, 0.005, 6), std(colors.motor, 0.3, 0.9), 0, 0.004, 0, hub); // prop nut
-    const disc = new THREE.Mesh(new THREE.RingGeometry(r0, R, 40), discMat.clone());
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(R, 48), discMat.clone());
     disc.rotation.x = -Math.PI / 2; disc.position.y = 0.0015; hub.add(disc);
     // ducts (cinewhoop) or bolt-on prop guards
     if (f.ducted) {
@@ -301,7 +333,8 @@ export function buildDroneModel(spec, colors, looksIn, extrasIn) {
         pr.angle += -pr.dir * shown * dt;
         pr.blades.rotation.y = pr.angle;
         const blur = Math.min(1, Math.max(0, (w - 120) / 600));
-        pr.disc.material.opacity = blur * 0.3;
+        pr.disc.material.opacity = blur * 0.85;
+        pr.disc.rotation.z += -pr.dir * Math.min(w, 400) * dt * 0.37; // streaks drift like a rolling-shutter camera sees them
         pr.blades.visible = blur < 0.85;
       });
     },

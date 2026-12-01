@@ -264,6 +264,7 @@ export class Quad {
     // yaw: steady prop drag torque + rotor-acceleration reaction torque (dominant around the ~15 rad/s crossover)
     this.auth = [ax * dTdc, 4 * (dQdc + s.Jrot * dWdc * 15), az * dTdc];
   }
+  get grounded() { return this.time - (this.lastContact ?? -9) < 0.25; }
   setInputs(thr, roll, pitch, yaw) { this.in = [thr, roll, pitch, yaw]; }
   arm(on, lenient) {
     if (on && (this.crashed)) return 'CRASHED: reset first';
@@ -288,10 +289,11 @@ export class Quad {
     const fc = t.gyroLpf || 150, alpha = 1 - Math.exp(-2 * Math.PI * fc * dt);
     for (let i = 0; i < 3; i++) this.gyroF[i] += alpha * (this.w[i] + this.rand() * vib - this.gyroF[i]);
     // desired rates (body). Stick forward pitch -> nose down -> negative x rotation.
+    const rm = this.rateMul || 1; // low / high dual rates
     let des = [
-      -actualRate(pIn, ...t.rates.pitch),
-      -actualRate(yIn, ...t.rates.yaw),
-      -actualRate(rIn, ...t.rates.roll),
+      -actualRate(pIn, ...t.rates.pitch) * rm,
+      -actualRate(yIn, ...t.rates.yaw) * rm,
+      -actualRate(rIn, ...t.rates.roll) * rm,
     ];
     const easy = this.mode === 'easy';
     if (easy) des[1] *= 0.55;
@@ -341,7 +343,11 @@ export class Quad {
       u[i] = Iax[i] * alphaDes / (this.auth[i] * aScale);
     }
     // mixer (x: front motors raise nose? torque_x = -z*T, front z<0 => +x torque)
-    const thr = easy ? this.altHold(thrIn, dt) : this.throttleCurve(thrIn);
+    let thr = easy ? this.altHold(thrIn, dt) : this.throttleCurve(thrIn);
+    if (!easy && this.mode !== 'acro' && t.tiltComp !== false && thr > 0.05) { // keep height when tilting in Angle / Horizon
+      const up = qRot(this.q, 0, 1, 0, [0, 0, 0])[1];
+      thr = Math.min(1, thr / Math.sqrt(Math.max(0.55, up)));
+    }
     const mix = [0, 0, 0, 0];
     let lo = Infinity, hi = -Infinity;
     for (let k = 0; k < 4; k++) {
@@ -472,6 +478,16 @@ export class Quad {
       const L = s.wheelbase * 0.18;
       T[0] += this.rand() * amp * L; T[2] += this.rand() * amp * L; T[1] += this.rand() * amp * L * 0.2;
     }
+    // turtle mode (flip over after landing upside down)
+    if (this.turtle && !this.crashed && this.grounded) {
+      const ub = qRotInv(this.q, 0, 1, 0, [0, 0, 0]); // world-up seen from the quad
+      if (ub[1] < 0.6) {
+        const Ft = s.mass * G;
+        const side = ub[0] >= 0 ? 1 : -1;
+        T[2] += -side * 2.6 * Ft * s.radius; F[1] += -0.8 * Ft; // roll towards upright, pushing off the ground
+        for (let k = 0; k < 4; k++) this.mw[k] = Math.max(this.mw[k], (s.motors[k].pos[0] * side > 0 ? 900 : 0)); // spin one side's props
+      } else this.turtle = false;
+    }
     // angular aero damping
     for (let i = 0; i < 3; i++) T[i] += -0.00004 * s.wheelbase * s.wheelbase * 20 * w[i] * Math.abs(w[i]);
 
@@ -557,6 +573,7 @@ export class Quad {
     }
     for (let i = 0; i < 3; i++) this.p[i] += push[i];
     this.contactNow = touching;
+    if (touching) this.lastContact = this.time;
     if (impact > 0.3) this.lastImpact = impact;
     const crashV = 6.5 * s.durability;
     if (impact > crashV && !this.crashed) {

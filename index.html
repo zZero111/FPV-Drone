@@ -129,6 +129,35 @@ body.paused #pause { display: flex; }
 .card .btns .primary { background: var(--accent); color: #1a1006; border: 0; }
 #help { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(8,10,14,.75); }
 #help.on { display: flex; }
+.card.wide { width: min(520px, 94vw); }
+#modeTabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+#modeTabs button { padding: 8px 4px; font-size: 12px; }
+#modeTabs button.on, #rpCams button.on { background: var(--accent); color: #1a1006; border-color: var(--accent); }
+.modePanel { display: none; } .modePanel.on { display: grid; gap: 6px; }
+.chk { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 13px; }
+.medals { color: #ffd36b; }
+.chal { display: flex; width: 100%; gap: 10px; text-align: left; align-items: flex-start; padding: 8px 10px !important; font-weight: 400 !important; }
+.chal .cm { font-size: 22px; line-height: 1; }
+.chal small { font-size: 12px; }
+#recOsd { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); display: none; pointer-events: none; font: 700 12px ui-monospace, monospace; color: #fff; text-shadow: 0 0 2px #000; white-space: nowrap; }
+#recOsd span { margin: 0 10px; } #recOsd .rec { color: #ff4040; }
+#trickHud { position: fixed; right: calc(14px + env(safe-area-inset-right)); top: 34%; text-align: right; pointer-events: none; display: none; font-weight: 800; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+#trickHud .score { font-size: 28px; color: #fff; font-variant-numeric: tabular-nums; }
+#trickHud .combo { color: #ffd36b; font-size: 15px; }
+#trickHud .bank { color: #40ffb0; font-size: 20px; } #trickHud .bail { color: #ff5a5a; font-size: 18px; }
+#trickHud .ev { font-size: 13px; color: #e8f1ff; } #trickHud .ev b { color: #40ffb0; }
+#trickHud .prox { color: #ff8a1f; font-size: 13px; animation: blink .3s steps(2) infinite; }
+#chalHud { position: fixed; left: 50%; top: 86px; transform: translateX(-50%); display: none; pointer-events: none; text-align: center; font: 700 15px ui-monospace, monospace; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+#turtleBtn { position: fixed; left: 50%; bottom: 30%; transform: translateX(-50%); display: none; z-index: 6; background: rgba(255,138,31,.9); color: #1a1006; border: 0; font-weight: 800; padding: 12px 18px; touch-action: none; }
+#replayBar { position: fixed; left: 0; right: 0; bottom: 0; display: none; gap: 6px; align-items: center; padding: 10px calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); background: linear-gradient(transparent, rgba(0,0,0,.75)); z-index: 7; flex-wrap: wrap; }
+#replayBar input { flex: 1; min-width: 140px; }
+#replayBar button { padding: 7px 10px; font-size: 13px; background: rgba(20,24,30,.8); }
+#rpTime { font: 12px ui-monospace, monospace; color: #fff; min-width: 120px; }
+body.replaying #replayBar { display: flex; }
+body.replaying #fly, body.replaying #osd, body.replaying #sticks, body.replaying #trickHud, body.replaying #chalHud { display: none !important; }
+#chalResult { position: fixed; inset: 0; z-index: 25; display: none; align-items: center; justify-content: center; background: rgba(8,10,14,.6); }
+#chalResult.on { display: flex; }
+#chalResult h2 { font-size: 26px; }
 #toast { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%) translateY(20px); background: rgba(10,12,16,.88); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translateX(-50%); }
 #rotateHint { display: none; position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.85); padding: 12px 18px; border-radius: 12px; z-index: 15; pointer-events: none; text-align: center; }
@@ -182,11 +211,13 @@ body.paused #pause { display: flex; }
 
   <section class="tab" id="tab-tune">
     <h3>Rates (Actual)</h3>
+    <div class="row"><span class="grow muted">Rate profile</span><select id="rateProfile" style="width:auto"><option value="beginner">Beginner (slow, smooth)</option><option value="intermediate">Intermediate (default)</option><option value="pro">Pro freestyle (fast)</option><option value="cine">Cinematic (very smooth)</option><option value="custom">Custom</option></select></div>
     <canvas id="rateCurve"></canvas>
     <div id="rates"></div>
     <h3>PID &amp; filters</h3>
     <div id="pids"></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="airmode" type="checkbox"> Air mode (full control at zero throttle)</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltComp" type="checkbox"> Angle/Horizon: add throttle when tilting (keeps height)</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="thrMid" type="checkbox"> Mid-stick = hover throttle (throttle curve)</label></div>
     <div class="row"><span class="grow muted">Start in flight mode</span><select id="modeSel" style="width:auto"><option value="easy">Easy (self-level + height hold)</option><option value="angle">Angle (self-level)</option><option value="horizon">Horizon</option><option value="acro">Acro (rate, real FPV)</option></select></div>
     <button id="resetTune">Reset tune to defaults</button>
@@ -220,6 +251,8 @@ body.paused #pause { display: flex; }
     <div class="map"><span>Mode</span><select id="mapMode"></select><span></span><button data-bind="mode">Bind</button></div>
     <div class="map"><span>Reset</span><select id="mapReset"></select><span></span><button data-bind="reset">Bind</button></div>
     <div class="map"><span>Camera</span><select id="mapView"></select><span></span><button data-bind="view">Bind</button></div>
+    <div class="map"><span>Rates</span><select id="mapRates"></select><span></span><button data-bind="rates">Bind</button></div>
+    <div class="map"><span>Turtle</span><select id="mapTurtle"></select><span></span><button data-bind="turtle">Bind</button></div>
     <div id="conflicts"></div>
     <div id="padSliders"></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="rumbleChk" type="checkbox"> Rumble on hits and crashes</label></div>
@@ -247,23 +280,44 @@ body.paused #pause { display: flex; }
   <div id="osdBat"></div><div id="osdMode"></div><div id="osdTime"></div><div id="osdTel"></div><div id="osdWarn"></div><div id="osdCross"></div><div id="gateMark"></div><div id="gateArrow">▲</div>
 </div>
 <div id="static"></div>
+<div id="recOsd"></div>
+<div id="trickHud"></div>
+<div id="chalHud"></div>
+<button id="turtleBtn">HOLD TO FLIP OVER (turtle)</button>
+<div id="replayBar">
+  <button id="rpPlay">❚❚</button><button id="rpSpeed">1×</button>
+  <input id="rpSlider" type="range"><span id="rpTime"></span>
+  <span id="rpCams"><button data-c="chase">Chase</button><button data-c="fpv">FPV</button><button data-c="orbit">Orbit</button><button data-c="tripod">Tripod</button></span>
+  <button id="rpExit">✕ Exit replay</button>
+</div>
+<div id="chalResult"><div class="card"><h2 id="chalResTitle"></h2><p id="chalResBody"></p>
+  <div class="btns"><button id="chalRetry" class="primary">Retry</button><button id="chalMenu">More challenges</button><button id="chalClose" class="ghost">Keep flying</button></div></div></div>
 <div id="fly">
   <button id="armBtn">ARM</button>
   <button id="modeBtn">ACRO</button>
+  <button id="ratesBtn">RATES HI</button>
   <span class="sp"></span>
   <button id="viewBtn">FPV</button>
   <button id="resetBtn">RESET</button>
   <button id="menuBtn">☰</button>
 </div>
-<div id="pause"><div class="card">
+<div id="pause"><div class="card wide">
   <h2>Paused</h2>
   <div class="btns">
     <button id="resumeBtn" class="primary">Resume</button>
-    <label class="muted" style="margin-top:6px">Race track</label>
-    <select id="trackSel"></select>
-    <div id="trackAbout" class="muted"></div>
-    <label class="muted" style="margin-top:6px">Teleport to</label>
+    <label class="muted">Map</label>
+    <select id="mapSel"></select>
+    <div id="modeTabs"><button data-m="race">🏁 Race</button><button data-m="freestyle">🤸 Freestyle</button><button data-m="challenge">🏅 Challenges</button><button data-m="free">🕊️ Free fly</button></div>
+    <div class="modePanel" data-m="race"><select id="trackSel"></select><div id="trackAbout" class="muted"></div>
+      <label class="chk"><input id="ghostChk" type="checkbox"> Race my best-lap ghost</label></div>
+    <div class="modePanel" data-m="freestyle"><p class="muted">Score points for flips, rolls, power loops, dives, proximity and named gaps. Chain tricks within 3 s for a combo multiplier; crashing loses the combo.</p></div>
+    <div class="modePanel" data-m="challenge"><div id="chalList"></div></div>
+    <div class="modePanel" data-m="free"><p class="muted">No gates, no score. Just fly.</p></div>
+    <label class="muted">Teleport to</label>
     <select id="spotSel"></select>
+    <label class="muted">Video look (FPV view)</label>
+    <select id="lookSel"><option value="digital">Digital HD goggles</option><option value="analog">Analog goggles (static, breaks up at range)</option><option value="clean">Clean (no effects)</option></select>
+    <button id="replayBtn">🎬 Watch replay (last 60 s)</button>
     <button id="tiltBtn">Re-centre tilt</button>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>
@@ -272,12 +326,12 @@ body.paused #pause { display: flex; }
 <div id="help"><div class="card help">
   <h2>How to fly</h2>
   <ol>
-    <li>You start in <b>EASY</b> mode. Just push the <b>left stick up</b> to take off (no arming needed).</li>
-    <li><b>Left stick:</b> up = climb, down = descend, let go = hold height.</li>
-    <li><b>Right stick:</b> up = fly forward, left/right = turn. Let go and the quad stops by itself. Both sticks float: put your thumb down anywhere on that side.</li>
-    <li>Follow the <b style="color:#40ffb0">green diamond</b> (or the arrow at the edge of the screen) to the next gate. Fly through gate 1 to start the timer.</li>
-    <li>Crashed? You respawn automatically just before the last gate.</li>
-    <li>Pause (☰) to pick one of 6 race tracks (start with <b>Beginner Loop</b>) or free flight. Tune → Easy mode speed changes how fast Easy mode flies.</li>
+    <li>You start in <b>EASY</b> mode. Push the <b>left stick up</b> to take off. Left stick: up/down, let go = hold height. Right stick: forward and turn. Let go and it stops.</li>
+    <li>Open the menu (☰) to pick a <b>map</b> (Valley, City, Coast, Stadium) and a <b>game mode</b>: 🏁 Race (tracks, medals, best-lap ghost), 🤸 Freestyle (trick score), 🏅 Challenges, 🕊️ Free fly.</li>
+    <li>Follow the <b style="color:#40ffb0">green diamond</b> to the next gate. Crashed? You respawn at the last gate.</li>
+    <li>Freestyle: flips, rolls, power loops, dives, flying close to things and threading named gaps all score. Chain them for a combo.</li>
+    <li><b>RATES HI/LO</b> slows the sticks down for precise flying. Upside down on the ground? Hold <b>FLIP OVER</b> (turtle mode).</li>
+    <li>🎬 Watch replay in the menu shows your last minute from chase, FPV, orbit or tripod cameras.</li>
     <li>Ready for more? Tap the mode button: <b>ANGLE</b> → <b>HORIZON</b> → <b>ACRO</b> (full manual, how real FPV pilots fly).</li>
   </ol>
   <div class="btns"><button id="helpClose" class="primary">Got it</button></div>

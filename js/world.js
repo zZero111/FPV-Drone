@@ -1,9 +1,10 @@
 // The flying field: scenery, colliders and race gates.
 import * as THREE from '../lib/three.module.min.js';
+import { MAPS_EXTRA } from './maps.js';
 
-function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+export function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
-function canvasTex(size, draw, repeat) {
+export function canvasTex(size, draw, repeat) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   draw(c.getContext('2d'), size);
   const t = new THREE.CanvasTexture(c);
@@ -12,7 +13,7 @@ function canvasTex(size, draw, repeat) {
   t.anisotropy = 8;
   return t;
 }
-function noiseFill(ctx, size, base, vary, count, r = rng(7), rad = 2) {
+export function noiseFill(ctx, size, base, vary, count, r = rng(7), rad = 2) {
   ctx.fillStyle = base; ctx.fillRect(0, 0, size, size);
   for (let i = 0; i < count; i++) {
     const v = vary[Math.floor(r() * vary.length)];
@@ -74,14 +75,39 @@ export const TRACKS = [
     { type: 'hoop', p: river(15), abs: W_ + 1.3, r: 1.3, color: '#2fd0ff' }, { p: [riverX(-35) - 8.5, -35], abs: W_, w: 2.4, h: 2.2, color: '#2fd0ff' },
     { p: river(-100), abs: W_, w: 2.4, h: 2, color: '#2fd0ff' }, { type: 'hoop', p: river(-165), abs: W_ + 1.3, r: 1.3, color: '#2fd0ff' },
     { type: 'flag', p: [338, -110], color: '#2fd0ff' }, { p: [352, 0], color: '#2fd0ff' }, { type: 'flag', p: [335, 95], color: '#2fd0ff' }] },
+  { name: 'Sky Rings', hidden: true, sprint: true, about: 'Challenge course', spawn: [0, 6], gates: [
+    { type: 'hoop', p: [0, -20], abs: 4, r: 1.6, float: true, color: '#ffd000' }, { type: 'hoop', p: [12, -45], abs: 9, r: 1.6, float: true, color: '#ffd000' },
+    { type: 'hoop', p: [40, -60], abs: 14, r: 1.6, float: true, color: '#ffd000' }, { type: 'hoop', p: [60, -30], abs: 20, r: 1.6, float: true, color: '#ffd000' },
+    { type: 'hoop', p: [45, 5], abs: 12, r: 1.6, float: true, color: '#ffd000' }, { type: 'hoop', p: [10, 20], abs: 6, r: 1.6, float: true, color: '#ffd000' },
+    { type: 'hoop', p: [-25, 0], abs: 10, r: 1.6, float: true, color: '#ffd000' }, { type: 'hoop', p: [-35, -35], abs: 3, r: 1.6, float: true, color: '#ffd000' }] },
   { name: 'Mountain Descent', about: 'Point-to-point: dive off the summit and chase the gates down the slope to the valley.', sprint: true, spawn: [-297, -360], gates: [
     { p: mtn(28, 6), y0: 1.4, color: '#ff5050' }, { type: 'hoop', p: mtn(65, -12), r: 1.4, y0: 2.8, color: '#ff5050' }, { type: 'flag', p: mtn(105, 12), w: 4, color: '#ff5050' },
     { p: mtn(150, -10), y0: 1.4, color: '#ff5050' }, { type: 'hoop', p: mtn(200, 12), r: 1.4, y0: 2.8, color: '#ff5050' }, { type: 'flag', p: mtn(255, -8), w: 4, color: '#ff5050' },
     { p: mtn(310, 4), w: 3, h: 2.4, color: '#ff5050' }] },
 ];
+// ---- gaps + challenges in the valley
+const BRX_ = 262 + 40 * Math.sin(-35 / 110);
+const VALLEY_GAPS = [
+  { name: 'Silo gap', p: [-102, 6, -44.25], yaw: Math.PI / 2, w: 3.2, h: 12 },
+  { name: 'Bridge pier gap', p: [BRX_ - 8.5, 1.8, -35], yaw: 0, w: 15, h: 6, pts: 250 },
+  { name: 'Bridge pier gap', p: [BRX_ + 8.5, 1.8, -35], yaw: 0, w: 15, h: 6, pts: 250 },
+  { name: 'Bando first floor', p: [-55, 5.4, -75], yaw: Math.PI / 2, w: 13, h: 3, pts: 400 },
+  { name: 'Bando ground floor', p: [-55, 1.7, -75], yaw: Math.PI / 2, w: 13, h: 3, pts: 300 },
+  { name: 'Water tower legs', p: [55, 8, 25], yaw: 0, w: 4.6, h: 15, pts: 250 },
+  { name: 'Water tower legs', p: [55, 8, 25], yaw: Math.PI / 2, w: 4.6, h: 15, pts: 250 },
+  { name: 'Barn door', p: [-60, 2, 46], yaw: 0, w: 3, h: 4, pts: 300 },
+  { name: 'Smokestack dive', p: [-95, 49, -100], flat: true, w: 8, h: 8, pts: 300 },
+];
+const VALLEY_CHALLENGES = [
+  { id: 'v_rings', type: 'track', name: 'Sky rings', about: 'Fly through 8 floating rings over the field.', track: 'Sky Rings', medals: [22, 30, 42] },
+  { id: 'v_dive', type: 'reach', name: 'Smokestack drop', about: 'Start on top of the 46 m smokestack and touch down on the launch pad.', start: { pos: [-95, 47.3, -100], yaw: -2.2 }, target: [0, 0], radius: 2.5, medals: [12, 18, 28] },
+  { id: 'v_gaps', type: 'gaps', name: 'Gap hunter', about: 'Hit 4 different gaps (silos, bando, water tower, barn…) as fast as you can.', count: 4, start: { pos: [-30, 0, -62], yaw: Math.PI / 2 }, medals: [45, 70, 110] },
+  { id: 'v_tricks', type: 'score', name: 'Trick attack', about: 'Score as many freestyle points as you can in 60 seconds.', time: 60, start: { pos: [0, 0, 0], yaw: 0 }, medals: [6000, 3500, 1500] },
+  { id: 'v_land', type: 'land', name: 'Precision landing', about: 'Fly to the helipad behind the bando and land on it gently.', start: { pos: [0, 0, 0], yaw: 0 }, target: [-30, -95], radius: 1.4, medals: [14, 22, 35] },
+];
 // is (x, z) on or near a racing line? (keeps trees and rocks out of the way)
-function nearTrack(x, z, r) {
-  for (const T of TRACKS) {
+export function nearTrack(x, z, r, tracks = TRACKS) {
+  for (const T of tracks) {
     const L = T.gates.map(g => g.p);
     if (T.sprint) L.unshift(T.spawn); else L.push(L[0]);
     for (let i = 0; i < L.length - 1; i++) {
@@ -93,11 +119,13 @@ function nearTrack(x, z, r) {
   return false;
 }
 
-export function buildWorld(quality = 'high') {
+export function buildWorld(quality = 'high', mapId = 'valley') {
+  const MAP = MAPS[mapId] || MAPS.valley;
+  const H = MAP.height, WL = MAP.water ?? -1000;
   const scene = new THREE.Scene();
-  const SKY = new THREE.Color('#9fcdf0');
+  const SKY = new THREE.Color(MAP.sky || '#9fcdf0');
   scene.background = SKY;
-  scene.fog = new THREE.Fog(SKY, 160, 950);
+  scene.fog = new THREE.Fog(SKY, MAP.fog ? MAP.fog[0] : 160, MAP.fog ? MAP.fog[1] : 950);
   const colliders = [];
   const R = rng(1234);
 
@@ -134,11 +162,12 @@ export function buildWorld(quality = 'high') {
   // ---- terrain mesh: neutral detail texture, colour comes from vertex colours (grass / dirt / rock / sand / snow)
   const detail = canvasTex(512, (ctx, s) => noiseFill(ctx, s, '#d8d8d8', ['#bdbdbd', '#ececec', '#a9a9a9', '#cfcfcf', '#e6e6e6'], 11000), 1);
   {
-    const size = 2400, seg = 300;
+    const size = MAP.size || 2400, seg = MAP.seg || 300;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg); geo.rotateX(-Math.PI / 2);
     const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * size / 4, uv.getY(i) * size / 4);
     const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) pos.setY(i, terrainH(pos.getX(i), pos.getZ(i)));
+    const MH = MAP.meshH || H;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, MH(pos.getX(i), pos.getZ(i)));
     geo.computeVertexNormals();
     const nrm = geo.attributes.normal, col = [];
     const C = k => new THREE.Color(k);
@@ -146,6 +175,7 @@ export function buildWorld(quality = 'high') {
     const n2 = (x, z) => Math.sin(x * 0.013) * Math.cos(z * 0.011) + 0.6 * Math.sin(x * 0.031 + z * 0.027) + 0.4 * Math.cos(x * 0.05 - z * 0.07);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), ny = nrm.getY(i);
+      if (MAP.color) { MAP.color(c, x, y, z, 1 - ny); col.push(c.r, c.g, c.b); continue; }
       c.copy(grassA).lerp(grassB, 0.5 + 0.5 * Math.sin(n2(x, z) * 2));
       if (Math.hypot(x, z + 35) < 100) c.lerp(mown, 0.6);
       const slope = 1 - ny;
@@ -153,18 +183,23 @@ export function buildWorld(quality = 'high') {
       if (slope > 0.3 || y > 95) c.lerp(rock, Math.min(1, Math.max((slope - 0.3) * 4, (y - 95) / 20)));
       if (y > 120) c.lerp(rock2, Math.min(1, (y - 120) / 15));
       if (y > 140 && slope < 0.45) c.lerp(snow, Math.min(1, (y - 140) / 6));
-      if (y < WATER + 1.2) c.lerp(sand, Math.min(1, (WATER + 1.2 - y) / 1.2));
+      if (y < WL + 1.2) c.lerp(sand, Math.min(1, (WL + 1.2 - y) / 1.2));
       col.push(c.r, c.g, c.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: detail, vertexColors: true }));
     ground.receiveShadow = true; scene.add(ground);
-    // mown stripes
+    // mown stripes (valley race field)
+    if (mapId === 'valley') {
     const stripe = new THREE.MeshLambertMaterial({ color: '#7fae52', transparent: true, opacity: 0.22, depthWrite: false });
     for (let i = -8; i <= 8; i += 2) { const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 180), stripe); m.rotation.x = -Math.PI / 2; m.position.set(i * 10, 0.01, -40); m.receiveShadow = true; scene.add(m); }
+    }
     // water
+    if (MAP.water != null) {
     const water = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshPhongMaterial({ color: '#2f6b8a', specular: '#9fd4ff', shininess: 90, transparent: true, opacity: 0.86 }));
-    water.rotation.x = -Math.PI / 2; water.position.y = WATER; water.receiveShadow = true; scene.add(water);
+    water.rotation.x = -Math.PI / 2; water.position.y = WL; water.receiveShadow = true; scene.add(water);
+    if (MAP.waterColor) water.material.color.set(MAP.waterColor);
+    }
   }
 
   const concreteTex = canvasTex(256, (ctx, s) => noiseFill(ctx, s, '#9c9a94', ['#86847e', '#b3b0a8', '#77756f', '#a7a49b'], 5000, rng(3), 2), 1);
@@ -190,13 +225,14 @@ export function buildWorld(quality = 'high') {
     addCol({ t: 'box', c: [cx, cy, cz], h: [hx, hy, hz], cs: Math.cos(yaw), sn: Math.sin(yaw), r: Math.hypot(hx, hy, hz), mu: opts.mu ?? 0.6 });
     if (mat) {
       let m;
-      if (mat === mats.concrete || opts.uvScale) {
+      if (mat === mats.concrete || opts.tile) {
+        const [tx, ty] = opts.tile || [2, 2];
         const geo = new THREE.BoxGeometry(sx, sy, sz);
         const uv = geo.attributes.uv, nrm = geo.attributes.normal;
         for (let i = 0; i < uv.count; i++) { // world-ish uv scale (1 tex = 2m)
           const nx = Math.abs(nrm.getX(i)), ny = Math.abs(nrm.getY(i));
           const a = nx > 0.5 ? sz : sx, b = ny > 0.5 ? sz : sy;
-          uv.setXY(i, uv.getX(i) * a / 2, uv.getY(i) * b / 2);
+          uv.setXY(i, uv.getX(i) * a / tx, uv.getY(i) * b / ty);
         }
         m = new THREE.Mesh(geo, mat);
       } else m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
@@ -209,18 +245,10 @@ export function buildWorld(quality = 'high') {
   }
   function addSph(x, y, z, r) { addCol({ t: 'sph', c: [x, y, z], rad: r, r, mu: 0.9, soft: true }); }
 
-  // ---- launch pad + pilot area
-  { const m = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.02, 2.2), mats.pad); m.position.set(0, 0.01, 0); m.receiveShadow = true; scene.add(m);
-    const h = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.7, 32), new THREE.MeshBasicMaterial({ color: '#f5d742' })); h.rotation.x = -Math.PI / 2; h.position.y = 0.025; scene.add(h); }
-  addBox(4, 0.38, 3, 1.8, 0.05, 0.8, 0.3, mats.white); // table
-  for (const [dx, dz] of [[-0.8, -0.3], [0.8, -0.3], [-0.8, 0.3], [0.8, 0.3]]) { const cs = Math.cos(0.3), sn = Math.sin(0.3); addCyl(4 + dx * cs + dz * sn, 3 - dx * sn + dz * cs, 0.02, 0, 0.36, mats.metal, 5); }
-  { // pop-up tent
-    const tent = new THREE.Mesh(new THREE.ConeGeometry(2.4, 1.0, 4, 1, true), new THREE.MeshLambertMaterial({ color: '#d33a2c', side: THREE.DoubleSide }));
-    tent.position.set(4, 2.9, 3); tent.rotation.y = Math.PI / 4 + 0.3; scene.add(shadowy(tent));
-    colliders.push({ t: 'box', c: [4, 2.9, 3], h: [1.6, 0.5, 1.6], cs: Math.cos(0.3), sn: Math.sin(0.3), r: 2.3, mu: 0.5 });
-    for (const [dx, dz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) { const cs = Math.cos(0.3), sn = Math.sin(0.3); addCyl(4 + dx * cs + dz * sn, 3 - dx * sn + dz * cs, 0.03, 0, 2.4, mats.metal, 5); }
-  }
-
+  // ---- launch pad
+  { const [px, pz] = MAP.pad || [0, 0], py = H(px, pz);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.02, 2.2), mats.pad); m.position.set(px, py + 0.01, pz); m.receiveShadow = true; scene.add(m);
+    const h = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.7, 32), new THREE.MeshBasicMaterial({ color: '#f5d742' })); h.rotation.x = -Math.PI / 2; h.position.set(px, py + 0.025, pz); scene.add(h); }
   // ---- race gates (built per track, see TRACKS below)
   let gates = [];
   const texCache = {};
@@ -241,7 +269,7 @@ export function buildWorld(quality = 'high') {
   // square gate. o: { y0 (bottom above ground) | abs (bottom world height), w, h, color, hang (no posts) }
   function frameGate(x, z, yaw, o = {}) {
     const t = 0.12, w = o.w || 1.6, h = o.h || 1.6, mat = gateMat(o.color || '#ff6a00');
-    const g0 = terrainH(x, z), bot = o.abs ?? g0 + (o.y0 || 0);
+    const g0 = H(x, z), bot = o.abs ?? g0 + (o.y0 || 0);
     const { cs, sn, fwd, right } = basis(yaw);
     const loc = lx => [x + lx * cs, z - lx * sn];
     if (o.hang) {
@@ -257,43 +285,87 @@ export function buildWorld(quality = 'high') {
   }
   // round hoop on a stand. o: { y0 = height of hoop centre above ground, r }
   function hoopGate(x, z, yaw, o = {}) {
-    const r = o.r || 1.1, g0 = terrainH(x, z), cy = o.abs ?? g0 + (o.y0 || r + 0.6), mat = gateMat(o.color || '#00b3ff');
+    const r = o.r || 1.1, g0 = H(x, z), cy = o.abs ?? g0 + (o.y0 || r + 0.6), mat = gateMat(o.color || '#00b3ff');
     const { cs, sn, fwd, right } = basis(yaw);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.07, 8, 40), mat); ring.position.set(x, cy, z); ring.rotation.y = yaw; addObj(shadowy(ring));
     for (let k = 0; k < 14; k++) { // collision: short segments around the ring
       const a = (k + 0.5) / 14 * Math.PI * 2, lx = Math.cos(a) * r, ly = Math.sin(a) * r, seg = 2 * Math.PI * r / 14;
       addBox(x + lx * cs, cy + ly, z - lx * sn, Math.abs(Math.sin(a)) * seg + 0.14, Math.abs(Math.cos(a)) * seg + 0.14, 0.14, yaw, null);
     }
-    addCyl(x, z, 0.045, g0 - 0.5, cy - r, mats.metal, 6);
+    if (!o.float) addCyl(x, z, 0.045, g0 - 0.5, cy - r, mats.metal, 6);
     const n = gates.length + 1;
     sign(n, x, cy + r + 0.35, z, yaw);
-    addBox(x, cy + r + 0.08, z, 0.03, 0.08, 0.03, yaw, mats.metal);
+    if (!o.float) addBox(x, cy + r + 0.08, z, 0.03, 0.08, 0.03, yaw, mats.metal);
     gates.push({ c: [x, cy, z], fwd, right, up: [0, 1, 0], w: 2 * r, h: 2 * r, round: r, mat, n });
   }
   // two flag poles: fly between them. o: { w (gap), color }
   function flagGate(x, z, yaw, o = {}) {
-    const w = o.w || 3.2, g0 = terrainH(x, z), H = 3.4, mat = gateMat(o.color || '#ff2f6d');
+    const w = o.w || 3.2, g0 = H(x, z), FH = 3.4, mat = gateMat(o.color || '#ff2f6d');
     const { cs, sn, fwd, right } = basis(yaw);
     for (const side of [-1, 1]) {
       const px = x + side * w / 2 * cs, pz = z - side * w / 2 * sn;
-      addCyl(px, pz, 0.04, g0 - 0.3, g0 + H, mats.metal, 6);
+      addCyl(px, pz, 0.04, g0 - 0.3, g0 + FH, mats.metal, 6);
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 2.2), new THREE.MeshLambertMaterial({ color: o.color || '#ff2f6d', emissive: '#000000', side: THREE.DoubleSide }));
-      flag.position.set(px - side * 0.3 * cs, g0 + H - 1.15, pz + side * 0.3 * sn); flag.rotation.y = yaw; addObj(flag);
+      flag.position.set(px - side * 0.3 * cs, g0 + FH - 1.15, pz + side * 0.3 * sn); flag.rotation.y = yaw; addObj(flag);
       if (side === -1) var flagMat = flag.material; // highlight one flag when this gate is next
     }
     const n = gates.length + 1;
-    sign(n, x + w / 2 * cs, g0 + H + 0.4, z - w / 2 * sn, yaw, 0.5);
-    gates.push({ c: [x, g0 + H / 2, z], fwd, right, up: [0, 1, 0], w: w - 0.1, h: H, mat: flagMat, n });
+    sign(n, x + w / 2 * cs, g0 + FH + 0.4, z - w / 2 * sn, yaw, 0.5);
+    gates.push({ c: [x, g0 + FH / 2, z], fwd, right, up: [0, 1, 0], w: w - 0.1, h: FH, mat: flagMat, n });
   }
   // horizontal gate on a scaffold: dive down through it. o: { y0 = height above ground }
   function diveGate(x, z, o = {}) {
-    const t = 0.12, w = o.w || 1.8, g0 = terrainH(x, z), y = g0 + (o.y0 || 7), mat = gateMat(o.color || '#00b3ff');
+    const t = 0.12, w = o.w || 1.8, g0 = H(x, z), y = g0 + (o.y0 || 7), mat = gateMat(o.color || '#00b3ff');
     addBox(x, y, z - w / 2 - t / 2, w + 2 * t, t, t, 0, mat); addBox(x, y, z + w / 2 + t / 2, w + 2 * t, t, t, 0, mat);
     addBox(x - w / 2 - t / 2, y, z, t, t, w, 0, mat); addBox(x + w / 2 + t / 2, y, z, t, t, w, 0, mat);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) addCyl(x + sx * (w / 2 + t), z + sz * (w / 2 + t), 0.05, g0 - 0.3, y - t / 2, mats.metal, 6);
     const n = gates.length + 1;
     sign(n, x, y + 0.45, z - w / 2 - t, 0, 0.6);
     gates.push({ c: [x, y, z], fwd: [0, -1, 0], right: [1, 0, 0], up: [0, 0, -1], w, h: w, mat, n });
+  }
+
+  // ---- trees (instanced) helper: list of { x, z, y, h, pine }
+  function plantTrees(trees, leafA = mats.leaf, leafB = mats.leaf2) {
+    if (!trees.length) return;
+    const trunkG = new THREE.CylinderGeometry(0.18, 0.28, 1, 7); trunkG.translate(0, 0.5, 0);
+    const pineG = new THREE.ConeGeometry(1, 1, 8); pineG.translate(0, 0.5, 0);
+    const roundG = new THREE.IcosahedronGeometry(1, 1);
+    const pines = trees.filter(t => t.pine), rounds = trees.filter(t => !t.pine);
+    const trunkI = new THREE.InstancedMesh(trunkG, mats.trunk, trees.length);
+    const pineI = new THREE.InstancedMesh(pineG, leafA, Math.max(1, pines.length));
+    const roundI = new THREE.InstancedMesh(roundG, leafB, Math.max(1, rounds.length));
+    pineI.count = pines.length; roundI.count = rounds.length;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    let pi = 0, ri = 0;
+    trees.forEach((t, i) => {
+      const th = t.pine ? t.h * 0.3 : t.h * 0.45;
+      const y0 = t.y; m4.compose(p.set(t.x, y0 - 0.3, t.z), q.identity(), s.set(1 + t.h * 0.03, th + 0.8, 1 + t.h * 0.03)); trunkI.setMatrixAt(i, m4);
+      addCyl(t.x, t.z, 0.25 + t.h * 0.008, y0 - 2, y0 + th + 0.4, null);
+      if (t.pine) {
+        const cr = t.h * 0.22;
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.x);
+        m4.compose(p.set(t.x, y0 + th, t.z), q, s.set(cr, t.h - th, cr)); pineI.setMatrixAt(pi++, m4);
+        addSph(t.x, y0 + th + (t.h - th) * 0.25, t.z, cr * 0.75); addSph(t.x, y0 + th + (t.h - th) * 0.6, t.z, cr * 0.42);
+      } else {
+        const cr = t.h * 0.33;
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.z);
+        m4.compose(p.set(t.x, y0 + th + cr * 0.7, t.z), q, s.set(cr, cr * 0.85, cr)); roundI.setMatrixAt(ri++, m4);
+        addSph(t.x, y0 + th + cr * 0.7, t.z, cr * 0.85);
+      }
+    });
+    for (const im of [trunkI, pineI, roundI]) { im.castShadow = true; im.receiveShadow = true; scene.add(im); }
+  }
+  let SPOTS = MAP.spots || [];
+  const K = { THREE, scene, R, mats, H, WL, addBox, addCyl, addSph, addObj, addCol, shadowy, canvasTex, noiseFill, rng, plantTrees, concreteTex, rustTex, quality };
+  if (mapId !== 'valley') MAP.scenery(K);
+  else {
+  addBox(4, 0.38, 3, 1.8, 0.05, 0.8, 0.3, mats.white); // table
+  for (const [dx, dz] of [[-0.8, -0.3], [0.8, -0.3], [-0.8, 0.3], [0.8, 0.3]]) { const cs = Math.cos(0.3), sn = Math.sin(0.3); addCyl(4 + dx * cs + dz * sn, 3 - dx * sn + dz * cs, 0.02, 0, 0.36, mats.metal, 5); }
+  { // pop-up tent
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(2.4, 1.0, 4, 1, true), new THREE.MeshLambertMaterial({ color: '#d33a2c', side: THREE.DoubleSide }));
+    tent.position.set(4, 2.9, 3); tent.rotation.y = Math.PI / 4 + 0.3; scene.add(shadowy(tent));
+    colliders.push({ t: 'box', c: [4, 2.9, 3], h: [1.6, 0.5, 1.6], cs: Math.cos(0.3), sn: Math.sin(0.3), r: 2.3, mu: 0.5 });
+    for (const [dx, dz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) { const cs = Math.cos(0.3), sn = Math.sin(0.3); addCyl(4 + dx * cs + dz * sn, 3 - dx * sn + dz * cs, 0.03, 0, 2.4, mats.metal, 5); }
   }
 
   // ---- bando (abandoned concrete building)
@@ -335,12 +407,12 @@ export function buildWorld(quality = 'high') {
 
   // ---- water tower (dive spot)
   {
-    const X = 55, Z = 25, H = 16;
-    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) addCyl(X + sx * 2.5, Z + sz * 2.5, 0.22, 0, H, mats.metal, 8);
-    for (let y = 4; y < H; y += 4) { addBox(X, y, Z - 2.5, 5, 0.12, 0.12, 0, mats.metal); addBox(X, y, Z + 2.5, 5, 0.12, 0.12, 0, mats.metal); addBox(X - 2.5, y, Z, 0.12, 0.12, 5, 0, mats.metal); addBox(X + 2.5, y, Z, 0.12, 0.12, 5, 0, mats.metal); }
-    addCyl(X, Z, 3.6, H, H + 5, new THREE.MeshLambertMaterial({ color: '#d6d2c4' }), 20);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.6, 20), new THREE.MeshLambertMaterial({ color: '#8a3b2b' })); roof.position.set(X, H + 5.8, Z); scene.add(shadowy(roof));
-    colliders.push({ t: 'cyl', c: [X, H + 5.5, Z], rad: 2.4, y0: H + 5, y1: H + 6.4, r: 3, mu: 0.6 });
+    const X = 55, Z = 25, TH = 16;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) addCyl(X + sx * 2.5, Z + sz * 2.5, 0.22, 0, TH, mats.metal, 8);
+    for (let y = 4; y < TH; y += 4) { addBox(X, y, Z - 2.5, 5, 0.12, 0.12, 0, mats.metal); addBox(X, y, Z + 2.5, 5, 0.12, 0.12, 0, mats.metal); addBox(X - 2.5, y, Z, 0.12, 0.12, 5, 0, mats.metal); addBox(X + 2.5, y, Z, 0.12, 0.12, 5, 0, mats.metal); }
+    addCyl(X, Z, 3.6, TH, TH + 5, new THREE.MeshLambertMaterial({ color: '#d6d2c4' }), 20);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.6, 20), new THREE.MeshLambertMaterial({ color: '#8a3b2b' })); roof.position.set(X, TH + 5.8, Z); scene.add(shadowy(roof));
+    colliders.push({ t: 'cyl', c: [X, TH + 5.5, Z], rad: 2.4, y0: TH + 5, y1: TH + 6.4, r: 3, mu: 0.6 });
   }
 
   // ---- old barn
@@ -381,13 +453,13 @@ export function buildWorld(quality = 'high') {
     const tips = [[-5.5, 20], [5.5, 20], [-3.5, 24.5], [3.5, 24.5]];
     const lineMat = new THREE.LineBasicMaterial({ color: '#1b1d20' });
     xs.forEach((x, i) => {
-      const b = terrainH(x, PLZ);
-      if (b < WATER) return;
+      const b = H(x, PLZ);
+      if (b < WL) return;
       const t = new THREE.Mesh(towerG, lattice); t.position.set(x, b, PLZ); scene.add(t);
       addBox(x, b + 20, PLZ, 0.5, 0.5, 12, 0, mats.metal); addBox(x, b + 24.5, PLZ, 0.5, 0.5, 8, 0, mats.metal);
       colliders.push({ t: 'cyl', c: [x, b + 10, PLZ], rad: 1.7, y0: b - 1, y1: b + 26, r: 14, mu: 0.6 });
       const x2 = xs[i + 1]; if (x2 === undefined) return;
-      const b2 = terrainH(x2, PLZ); if (b2 < WATER) return;
+      const b2 = H(x2, PLZ); if (b2 < WL) return;
       for (const [oz, oy] of tips) {
         const pts = [], N = 12;
         for (let k = 0; k <= N; k++) { const u = k / N; pts.push(new THREE.Vector3(x + (x2 - x) * u, b + oy + (b2 - b) * u - 3.5 * 4 * u * (1 - u), PLZ + oz)); }
@@ -402,7 +474,7 @@ export function buildWorld(quality = 'high') {
     const rg = new THREE.DodecahedronGeometry(1, 0), rm = new THREE.MeshLambertMaterial({ color: '#8a867e', flatShading: true });
     for (let i = 0; i < 70; i++) {
       const a = R() * Math.PI * 2, d = 40 + R() * 220, x = MOUNT[0] + Math.cos(a) * d, z = MOUNT[1] + Math.sin(a) * d;
-      const y = terrainH(x, z); if (y < 3 || nearTrack(x, z, 9)) continue;
+      const y = H(x, z); if (y < 3 || nearTrack(x, z, 9)) continue;
       const r = 1 + R() * 3.5;
       const m = new THREE.Mesh(rg, rm); m.position.set(x, y + r * 0.3, z); m.scale.set(r, r * 0.8, r * 1.1); m.rotation.set(R() * 3, R() * 3, 0); scene.add(shadowy(m));
       addSph(x, y + r * 0.3, z, r * 0.9);
@@ -410,7 +482,7 @@ export function buildWorld(quality = 'high') {
   }
 
   // ---- trees (instanced): woods on the hills, a dense forest to the south, pines on the mountain
-  const SPOTS = [
+  SPOTS = [
     { name: 'Race field', pos: [0, 0, 0], yaw: 0 },
     { name: 'Bando & factory', pos: [-30, 0, -62], yaw: Math.PI / 2 },
     { name: 'Mountain summit', pos: [-297, 0, -360], yaw: Math.atan2(-297, -325) }, // faces the valley and the field
@@ -431,43 +503,16 @@ export function buildWorld(quality = 'high') {
     if (avoid.some(([ax, az, ar]) => Math.hypot(x - ax, z - az) < ar)) continue;
     if (Math.abs(z - PLZ) < 14) continue; // cleared power-line corridor
     if (nearTrack(x, z, fd < 125 ? 6 : 4.5)) continue; // racing lines stay flyable (tight tree gaps in the woods)
-    const y = terrainH(x, z);
-    if (y < WATER + 0.8 || y > 118) continue;
-    const sl = Math.abs(terrainH(x + 2, z) - y) + Math.abs(terrainH(x, z + 2) - y);
+    const y = H(x, z);
+    if (y < WL + 0.8 || y > 118) continue;
+    const sl = Math.abs(H(x + 2, z) - y) + Math.abs(H(x, z + 2) - y);
     if (sl > 3) continue;
     if (fd > 125 && R() > forest(x, z)) continue;
     trees.push({ x, z, y, h: 6 + R() * 11, pine: y > 40 || R() < 0.5 });
   }
   // a few lone trees in the field to dodge
   for (const [x, z] of [[-12, -55], [26, 4], [-30, -38], [8, -88]]) if (!nearTrack(x, z, 3)) trees.push({ x, z, y: 0, h: 8 + R() * 3, pine: false });
-  {
-    const trunkG = new THREE.CylinderGeometry(0.18, 0.28, 1, 7); trunkG.translate(0, 0.5, 0);
-    const pineG = new THREE.ConeGeometry(1, 1, 8); pineG.translate(0, 0.5, 0);
-    const roundG = new THREE.IcosahedronGeometry(1, 1);
-    const pines = trees.filter(t => t.pine), rounds = trees.filter(t => !t.pine);
-    const trunkI = new THREE.InstancedMesh(trunkG, mats.trunk, trees.length);
-    const pineI = new THREE.InstancedMesh(pineG, mats.leaf, pines.length);
-    const roundI = new THREE.InstancedMesh(roundG, mats.leaf2, rounds.length);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    let pi = 0, ri = 0;
-    trees.forEach((t, i) => {
-      const th = t.pine ? t.h * 0.3 : t.h * 0.45;
-      const y0 = t.y; m4.compose(p.set(t.x, y0 - 0.3, t.z), q.identity(), s.set(1 + t.h * 0.03, th + 0.8, 1 + t.h * 0.03)); trunkI.setMatrixAt(i, m4);
-      addCyl(t.x, t.z, 0.25 + t.h * 0.008, y0 - 2, y0 + th + 0.4, null);
-      if (t.pine) {
-        const cr = t.h * 0.22;
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.x);
-        m4.compose(p.set(t.x, y0 + th, t.z), q, s.set(cr, t.h - th, cr)); pineI.setMatrixAt(pi++, m4);
-        addSph(t.x, y0 + th + (t.h - th) * 0.25, t.z, cr * 0.75); addSph(t.x, y0 + th + (t.h - th) * 0.6, t.z, cr * 0.42);
-      } else {
-        const cr = t.h * 0.33;
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.z);
-        m4.compose(p.set(t.x, y0 + th + cr * 0.7, t.z), q, s.set(cr, cr * 0.85, cr)); roundI.setMatrixAt(ri++, m4);
-        addSph(t.x, y0 + th + cr * 0.7, t.z, cr * 0.85);
-      }
-    });
-    for (const im of [trunkI, pineI, roundI]) { im.castShadow = true; im.receiveShadow = true; scene.add(im); }
-  }
+  plantTrees(trees);
 
   // ---- distant hills (scenery only)
   {
@@ -475,12 +520,14 @@ export function buildWorld(quality = 'high') {
     for (let i = 0; i < 22; i++) {
       const a = i / 22 * Math.PI * 2 + R() * 0.2, d = 900 + R() * 300;
       const m = new THREE.Mesh(new THREE.ConeGeometry(120 + R() * 150, 60 + R() * 120, 7), hm);
-      m.position.set(Math.cos(a) * d, terrainH(Math.cos(a) * d, Math.sin(a) * d) - 4, Math.sin(a) * d); scene.add(m);
+      m.position.set(Math.cos(a) * d, H(Math.cos(a) * d, Math.sin(a) * d) - 4, Math.sin(a) * d); scene.add(m);
     }
   }
 
+  } // end valley scenery
+
   // ---- build every race track; only the selected one is shown and solid
-  const tracks = TRACKS.map(T => {
+  const tracks = MAP.tracks.map(T => {
     cap = { cols: [], meshes: [] }; gates = [];
     const L = T.gates, N = L.length;
     L.forEach((g, i) => {
@@ -495,31 +542,42 @@ export function buildWorld(quality = 'high') {
       else if (kind === 'flag') flagGate(g.p[0], g.p[1], yaw, g);
       else if (kind === 'dive') diveGate(g.p[0], g.p[1], g);
     });
+    // a little length estimate for medal times
+    let len = 0; for (let i = 1; i < gates.length; i++) len += Math.hypot(...[0, 1, 2].map(k => gates[i].c[k] - gates[i - 1].c[k]));
+    if (!T.sprint && gates.length > 1) len += Math.hypot(...[0, 1, 2].map(k => gates[0].c[k] - gates[gates.length - 1].c[k]));
     const g1 = L[0].p, sp = T.spawn;
-    const tr = { name: T.name, about: T.about, sprint: !!T.sprint, gates, cols: cap.cols, meshes: cap.meshes,
+    const tr = { name: T.name, about: T.about, sprint: !!T.sprint, gates, cols: cap.cols, meshes: cap.meshes, len, hidden: !!T.hidden,
       spot: { name: T.name, pos: [sp[0], 0, sp[1]], yaw: Math.atan2(-(g1[0] - sp[0]), -(g1[1] - sp[1])) } };
     cap = null;
     return tr;
   });
 
+  // ---- named gaps for freestyle scoring (invisible two-way triggers)
+  const gaps = (MAP.gaps || []).map(g => {
+    const yaw = g.yaw || 0, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    if (g.flat) return { name: g.name, c: g.p, fwd: [0, -1, 0], right: [cs, 0, -sn], up: [sn, 0, cs], w: g.w, h: g.h, pts: g.pts || 300 };
+    return { name: g.name, c: g.p, fwd: [-sn, 0, -cs], right: [cs, 0, -sn], up: [0, 1, 0], w: g.w, h: g.h, pts: g.pts || 300 };
+  });
+
   // nearby-collider query
   const world = {
+    map: mapId, mapName: MAP.name, gaps, challenges: MAP.challenges || [],
     scene, sun, colliders, gates: [], tracks, nearby: [], track: -1,
     setTrack(i) {
       this.track = i;
       tracks.forEach((t, k) => { const on = k === i; t.meshes.forEach(m => m.visible = on); t.cols.forEach(c => c.off = !on); });
       this.gates = i >= 0 ? tracks[i].gates : [];
     },
-    spawn: { pos: [0, 0.03, 0], yaw: 0 }, spots: SPOTS, water: WATER,
+    spawn: { pos: [0, 0.03, 0], yaw: 0 }, spots: SPOTS, water: WL,
     height: terrainH,
     ground(p) { // terrain contact for a point
-      const h = terrainH(p[0], p[2]);
+      const h = H(p[0], p[2]);
       if (p[1] >= h) return null;
-      const e = 0.4, hx = terrainH(p[0] + e, p[2]) - terrainH(p[0] - e, p[2]), hz = terrainH(p[0], p[2] + e) - terrainH(p[0], p[2] - e);
+      const e = 0.4, hx = H(p[0] + e, p[2]) - H(p[0] - e, p[2]), hz = H(p[0], p[2] + e) - H(p[0], p[2] - e);
       const nx = -hx / (2 * e), nz = -hz / (2 * e), l = Math.hypot(nx, 1, nz);
       return { d: (h - p[1]) / l, n: [nx / l, 1 / l, nz / l], mu: 0.7 };
     },
-    pilot: [1.2, 1.7, 5.5],
+    pilot: MAP.pilot || [1.2, 1.7, 5.5],
     updateNearby(p, rad) {
       const out = this.nearby; out.length = 0;
       for (const c of colliders) {
@@ -557,3 +615,8 @@ export function buildWorld(quality = 'high') {
   };
   return world;
 }
+
+export const MAPS = {
+  valley: { name: 'Valley', about: 'Race field, bando & factory, hills, mountain, river and power lines.', height: terrainH, water: WATER, tracks: TRACKS, gaps: VALLEY_GAPS, challenges: VALLEY_CHALLENGES },
+  ...MAPS_EXTRA,
+};

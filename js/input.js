@@ -9,6 +9,8 @@ export const DEFAULT_PAD = {
   mode: { kind: 'button', index: 4, thresh: 0.5 },     // L1 / LB
   reset: { kind: 'button', index: 3, thresh: 0.5 },    // Y / triangle
   view: { kind: 'button', index: 0, thresh: 0.5 },     // A / cross
+  rates: { kind: 'button', index: 2, thresh: 0.5 },    // X / square: low / high rates
+  turtle: { kind: 'button', index: 1, thresh: 0.5 },   // B / circle: hold to flip over (turtle mode)
   cal: {},                                             // axis -> [min, max]
   deadband: 0.04, expo: 0.2, rumble: true,
 };
@@ -152,6 +154,7 @@ export class Input {
         if (k === 'c' || k === 'v') this.actions.push('view');
         if (k === 'm') this.actions.push('mode');
         if (k === 'escape' || k === 'p') this.actions.push('menu');
+        if (k === 'l') this.actions.push('rates');
       }
       this.keys.add(k); this.lastKey = performance.now();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
@@ -230,7 +233,8 @@ export class Input {
       return s.invSw ? v < s.thresh : v > s.thresh;
     };
     r.armSw = sw(c.arm); r.modeSw = sw(c.mode);
-    for (const name of ['reset', 'view']) { const v = sw(c[name]); if (v && !this.padPrev[name]) this.actions.push(name); this.padPrev[name] = v; }
+    for (const name of ['reset', 'view', 'rates']) { const v = sw(c[name]); if (v && !this.padPrev[name]) this.actions.push(name); this.padPrev[name] = v; }
+    this.padTurtle = sw(c.turtle);
     if (gp.mapping === 'standard') { // Start = pause, Select = camera
       const st = !!(gp.buttons[9] && gp.buttons[9].pressed); if (st && !this.padPrev.start) this.actions.push('menu'); this.padPrev.start = st;
     }
@@ -256,9 +260,15 @@ export class Input {
     const kb = { thr: this.kbThr, yaw: (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), pitch: (k.has('arrowup') ? 1 : 0) - (k.has('arrowdown') ? 1 : 0), roll: (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0) };
     const latest = Math.max(this.lastTouch, this.lastKey, pad ? this.lastPadActive : 0);
     let src = 'touch', o = this.touchChannels();
+    { // smooth touch input a little (fingers are jittery)
+      const sm = this.smooth || (this.smooth = { ...o }), a = Math.min(1, dt / 0.045);
+      for (const k2 of ['thr', 'yaw', 'pitch', 'roll']) sm[k2] += (o[k2] - sm[k2]) * a;
+      o = { ...sm };
+    }
     if (pad && latest === this.lastPadActive && this.lastPadActive > 0) { src = 'pad'; o = pad; }
     else if (latest === this.lastKey && this.lastKey > 0) { src = 'keys'; o = kb; }
     else { const t = this.readTilt(); if (t) { o.pitch = t.pitch; o.roll = t.roll; } }
+    this.turtleHeld = k.has('t') || !!this.padTurtle;
     this.out = { thr: o.thr, yaw: o.yaw, pitch: o.pitch, roll: o.roll, source: src, armSw: pad ? pad.armSw : undefined, modeSw: pad ? pad.modeSw : undefined };
     if (src !== 'keys' && !this.centerThr) this.kbThr = this.out.thr;
     return this.out;
@@ -269,7 +279,17 @@ export class Input {
     const w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    if (!this.showSticks || this.out.source === 'pad' || this.out.source === 'keys') return;
+    if (!this.showSticks) return;
+    if (this.out.source === 'pad' || this.out.source === 'keys') { // small stick monitor, like a sim's input display
+      const s = 46, y = h - s - 14, st = this.out;
+      const mini = (cx, sx, sy) => {
+        ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.roundRect(cx - s / 2, y - s / 2, s, s, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#40ffb0'; ctx.beginPath(); ctx.arc(cx + sx * s * 0.42, y - sy * s * 0.42, 5, 0, Math.PI * 2); ctx.fill();
+      };
+      mini(40, st.yaw, st.thr * 2 - 1); mini(40 + s + 10, st.roll, st.pitch);
+      return;
+    }
     const g = this.stickGeom(), half = g.size / 2, op = this.opt.opacity ?? 1;
     const easy = this.centerThr;
     const name = ch => easy ? { thr: 'UP·DOWN', yaw: 'TURN', pitch: 'FORWARD', roll: this.easySteer ? 'TURN' : 'SIDEWAYS' }[ch] : ch.toUpperCase();
