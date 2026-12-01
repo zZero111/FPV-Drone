@@ -23,6 +23,28 @@ function noiseFill(ctx, size, base, vary, count, r = rng(7), rad = 2) {
   ctx.globalAlpha = 1;
 }
 
+// ---------------- terrain ----------------
+// Flat mown race field in the middle, rolling hills around it, a big mountain to the north-west,
+// and a river carving through the hills to the east.
+export const WATER = -1.5;
+const FIELD = [0, -35], FIELD_R0 = 135, FIELD_R1 = 245;
+const MOUNT = [-330, -360];
+const riverX = z => 262 + 40 * Math.sin(z / 110);
+const sstep = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+export function terrainH(x, z) {
+  const fx = x - FIELD[0], fz = z - FIELD[1];
+  const m = sstep((Math.sqrt(fx * fx + fz * fz) - FIELD_R0) / (FIELD_R1 - FIELD_R0));
+  if (m === 0) return 0;
+  let h = 12 + 9 * Math.sin(x * 0.011 + 1.3) * Math.cos(z * 0.009) + 6 * Math.sin(x * 0.021 + z * 0.016)
+    + 3 * Math.sin(x * 0.047 - z * 0.039) + 1.2 * Math.cos(x * 0.09 + z * 0.11);
+  const mx = x - MOUNT[0], mz = z - MOUNT[1], md2 = mx * mx + mz * mz;
+  h += 150 * Math.exp(-md2 / 45000) * (0.82 + 0.18 * Math.sin(mx * 0.05) * Math.cos(mz * 0.045)) + 35 * Math.exp(-md2 / 120000);
+  h += 6 * Math.max(0, Math.sin(mx * 0.03 + mz * 0.02)) * Math.exp(-md2 / 90000); // ridges / gullies
+  const rx = x - riverX(z), rf = Math.exp(-rx * rx / 512);
+  h = h * (1 - rf) + -5 * rf;
+  return h * m;
+}
+
 export function buildWorld(quality = 'high') {
   const scene = new THREE.Scene();
   const SKY = new THREE.Color('#9fcdf0');
@@ -61,27 +83,40 @@ export function buildWorld(quality = 'high') {
     }
   }
 
-  // ---- ground with texture + large-scale colour variation
-  const grass = canvasTex(512, (ctx, s) => noiseFill(ctx, s, '#5f8f3a', ['#4d7a2e', '#6fa246', '#86b158', '#3f6826', '#7a9a45'], 9000), 1);
+  // ---- terrain mesh: neutral detail texture, colour comes from vertex colours (grass / dirt / rock / sand / snow)
+  const detail = canvasTex(512, (ctx, s) => noiseFill(ctx, s, '#d8d8d8', ['#bdbdbd', '#ececec', '#a9a9a9', '#cfcfcf', '#e6e6e6'], 11000), 1);
   {
-    const size = 2400, seg = 120;
+    const size = 2400, seg = 300;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg); geo.rotateX(-Math.PI / 2);
     const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * size / 4, uv.getY(i) * size / 4);
-    const pos = geo.attributes.position, col = [];
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, terrainH(pos.getX(i), pos.getZ(i)));
+    geo.computeVertexNormals();
+    const nrm = geo.attributes.normal, col = [];
+    const C = k => new THREE.Color(k);
+    const grassA = C('#5f8f3a'), grassB = C('#4b7a2c'), mown = C('#6a9c40'), dirt = C('#7a6a4a'), rock = C('#7d7a74'), rock2 = C('#9a968e'), sand = C('#b9a979'), snow = C('#f2f4f6'), c = new THREE.Color();
     const n2 = (x, z) => Math.sin(x * 0.013) * Math.cos(z * 0.011) + 0.6 * Math.sin(x * 0.031 + z * 0.027) + 0.4 * Math.cos(x * 0.05 - z * 0.07);
     for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i);
-      let v = 0.86 + 0.12 * n2(x, z);
-      const d = Math.hypot(x, z + 40);
-      if (d < 95) v *= 1.06; // mown field
-      col.push(v * 0.98, v, v * 0.9);
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), ny = nrm.getY(i);
+      c.copy(grassA).lerp(grassB, 0.5 + 0.5 * Math.sin(n2(x, z) * 2));
+      if (Math.hypot(x, z + 35) < 100) c.lerp(mown, 0.6);
+      const slope = 1 - ny;
+      if (slope > 0.12) c.lerp(dirt, Math.min(1, (slope - 0.12) * 4));
+      if (slope > 0.3 || y > 95) c.lerp(rock, Math.min(1, Math.max((slope - 0.3) * 4, (y - 95) / 20)));
+      if (y > 120) c.lerp(rock2, Math.min(1, (y - 120) / 15));
+      if (y > 140 && slope < 0.45) c.lerp(snow, Math.min(1, (y - 140) / 6));
+      if (y < WATER + 1.2) c.lerp(sand, Math.min(1, (WATER + 1.2 - y) / 1.2));
+      col.push(c.r, c.g, c.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: grass, vertexColors: true }));
+    const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: detail, vertexColors: true }));
     ground.receiveShadow = true; scene.add(ground);
     // mown stripes
     const stripe = new THREE.MeshLambertMaterial({ color: '#7fae52', transparent: true, opacity: 0.22, depthWrite: false });
     for (let i = -8; i <= 8; i += 2) { const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 180), stripe); m.rotation.x = -Math.PI / 2; m.position.set(i * 10, 0.01, -40); m.receiveShadow = true; scene.add(m); }
+    // water
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshPhongMaterial({ color: '#2f6b8a', specular: '#9fd4ff', shininess: 90, transparent: true, opacity: 0.86 }));
+    water.rotation.x = -Math.PI / 2; water.position.y = WATER; water.receiveShadow = true; scene.add(water);
   }
 
   const concreteTex = canvasTex(256, (ctx, s) => noiseFill(ctx, s, '#9c9a94', ['#86847e', '#b3b0a8', '#77756f', '#a7a49b'], 5000, rng(3), 2), 1);
@@ -226,19 +261,92 @@ export function buildWorld(quality = 'high') {
     for (const s of [-1, 1]) { const m = addBox(X + s * 3.2, 7.4, Z, 7.2, 0.15, 12.8, 0, roofM); m.rotation.z = -s * 0.6; colliders.pop(); colliders.push({ t: 'box', c: [X + s * 3, 7.2, Z], h: [3.2, 1.4, 6.4], cs: 1, sn: 0, r: 7.3, mu: 0.6 }); }
   }
 
-  // ---- trees (instanced)
+  // ---- industrial bando extras: smokestack + silos
+  const brick = new THREE.MeshLambertMaterial({ color: '#8c4a36' });
+  addCyl(-95, -100, 2.4, 0, 46, brick, 16);
+  addCyl(-95, -100, 2.7, 46, 47.2, mats.concrete, 16);
+  for (const [x, z] of [[-102, -50], [-102, -38.5]]) {
+    addCyl(x, z, 4, 0, 18, new THREE.MeshLambertMaterial({ color: '#b9bcc0', map: rustTex }), 20);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(4, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), mats.metal); dome.position.set(x, 18, z); scene.add(shadowy(dome));
+    addSph(x, 18, z, 4);
+  }
+  addBox(-102, 14, -44.25, 1.2, 0.8, 3.5, 0, mats.metal); // catwalk between silos
+
+  // ---- river bridge (fly under it, between the piers)
+  const BRZ = -35, BRX = riverX(BRZ);
+  {
+    addBox(BRX, 6, BRZ, 70, 0.8, 7, 0, mats.concrete);
+    for (const sz of [-1, 1]) addBox(BRX, 6.9, BRZ + sz * 3.4, 70, 1, 0.2, 0, mats.metal);
+    for (const dx of [-17, 0, 17]) for (const sz of [-1, 1]) addCyl(BRX + dx, BRZ + sz * 2.2, 0.9, -6, 5.6, mats.concrete, 10);
+  }
+
+  // ---- power lines across the hills
+  const PLZ = 178;
+  {
+    const lattice = new THREE.MeshBasicMaterial({ color: '#59606a', wireframe: true });
+    const towerG = new THREE.CylinderGeometry(0.7, 2.4, 26, 4, 8, true); towerG.rotateY(Math.PI / 4); towerG.translate(0, 13, 0);
+    const xs = []; for (let x = -520; x <= 520; x += 80) xs.push(x);
+    const tips = [[-5.5, 20], [5.5, 20], [-3.5, 24.5], [3.5, 24.5]];
+    const lineMat = new THREE.LineBasicMaterial({ color: '#1b1d20' });
+    xs.forEach((x, i) => {
+      const b = terrainH(x, PLZ);
+      if (b < WATER) return;
+      const t = new THREE.Mesh(towerG, lattice); t.position.set(x, b, PLZ); scene.add(t);
+      addBox(x, b + 20, PLZ, 0.5, 0.5, 12, 0, mats.metal); addBox(x, b + 24.5, PLZ, 0.5, 0.5, 8, 0, mats.metal);
+      colliders.push({ t: 'cyl', c: [x, b + 10, PLZ], rad: 1.7, y0: b - 1, y1: b + 26, r: 14, mu: 0.6 });
+      const x2 = xs[i + 1]; if (x2 === undefined) return;
+      const b2 = terrainH(x2, PLZ); if (b2 < WATER) return;
+      for (const [oz, oy] of tips) {
+        const pts = [], N = 12;
+        for (let k = 0; k <= N; k++) { const u = k / N; pts.push(new THREE.Vector3(x + (x2 - x) * u, b + oy + (b2 - b) * u - 3.5 * 4 * u * (1 - u), PLZ + oz)); }
+        scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
+        for (let k = 0; k < N; k++) { const p0 = pts[k], p1 = pts[k + 1]; addBox((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, PLZ + oz, p1.x - p0.x, Math.abs(p1.y - p0.y) + 0.25, 0.25, 0, null); }
+      }
+    });
+  }
+
+  // ---- boulders on the mountain
+  {
+    const rg = new THREE.DodecahedronGeometry(1, 0), rm = new THREE.MeshLambertMaterial({ color: '#8a867e', flatShading: true });
+    for (let i = 0; i < 70; i++) {
+      const a = R() * Math.PI * 2, d = 40 + R() * 220, x = MOUNT[0] + Math.cos(a) * d, z = MOUNT[1] + Math.sin(a) * d;
+      const y = terrainH(x, z); if (y < 3) continue;
+      const r = 1 + R() * 3.5;
+      const m = new THREE.Mesh(rg, rm); m.position.set(x, y + r * 0.3, z); m.scale.set(r, r * 0.8, r * 1.1); m.rotation.set(R() * 3, R() * 3, 0); scene.add(shadowy(m));
+      addSph(x, y + r * 0.3, z, r * 0.9);
+    }
+  }
+
+  // ---- trees (instanced): woods on the hills, a dense forest to the south, pines on the mountain
+  const SPOTS = [
+    { name: 'Race field', pos: [0, 0, 0], yaw: 0 },
+    { name: 'Bando & factory', pos: [-30, 0, -62], yaw: Math.PI / 2 },
+    { name: 'Mountain summit', pos: [-297, 0, -360], yaw: Math.atan2(-297, -325) }, // faces the valley and the field
+    { name: 'River bridge', pos: [BRX - 42, 0, BRZ + 14], yaw: -Math.PI / 2 },
+    { name: 'Forest clearing', pos: [60, 0, 300], yaw: 0 },
+    { name: 'Power lines', pos: [-150, 0, 225], yaw: 0 },
+  ];
   const trees = [];
-  const avoid = [[0, 0, 14], [0, -40, 30], [BX, BZ, 18], [55, 25, 9], [-60, 40, 11], [30, -30, 7], [70, -95, 8], [-25, -13, 7]];
+  const avoid = [[0, 0, 14], [0, -40, 30], [BX, BZ, 18], [55, 25, 9], [-60, 40, 11], [30, -30, 7], [70, -95, 8], [-25, -13, 7], [-95, -100, 6], [-102, -44, 14], [BRX, BRZ, 40]];
+  for (const sp of SPOTS) avoid.push([sp.pos[0], sp.pos[2], 14]);
   let tries = 0;
-  while (trees.length < 230 && tries++ < 5000) {
-    const a = R() * Math.PI * 2, d = 25 + Math.pow(R(), 0.7) * 300;
-    const x = Math.cos(a) * d, z = Math.sin(a) * d - 30;
+  const forest = (x, z) => 0.5 + 0.35 * Math.sin(x * 0.019 + 1) * Math.cos(z * 0.023) + 0.25 * Math.sin(x * 0.007 - z * 0.011) + (z > 200 ? 0.45 : 0);
+  while (trees.length < 1100 && tries++ < 30000) {
+    const a = R() * Math.PI * 2, d = 25 + Math.pow(R(), 0.8) * 560;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d - 35;
+    const fd = Math.hypot(x, z + 35);
+    if (fd < 125 && R() < 0.9) continue; // field mostly open
     if (avoid.some(([ax, az, ar]) => Math.hypot(x - ax, z - az) < ar)) continue;
-    if (Math.abs(x) < 70 && z < -10 && z > -100 && R() < 0.85) continue; // keep the race area open
-    trees.push({ x, z, h: 5 + R() * 9, k: R() < 0.5 ? 0 : 1, pine: R() < 0.55 });
+    if (Math.abs(z - PLZ) < 14) continue; // cleared power-line corridor
+    const y = terrainH(x, z);
+    if (y < WATER + 0.8 || y > 118) continue;
+    const sl = Math.abs(terrainH(x + 2, z) - y) + Math.abs(terrainH(x, z + 2) - y);
+    if (sl > 3) continue;
+    if (fd > 125 && R() > forest(x, z)) continue;
+    trees.push({ x, z, y, h: 6 + R() * 11, pine: y > 40 || R() < 0.5 });
   }
   // a few lone trees in the field to dodge
-  for (const [x, z] of [[-12, -55], [22, -12], [-30, -38], [8, -88]]) trees.push({ x, z, h: 8 + R() * 3, k: 1, pine: false });
+  for (const [x, z] of [[-12, -55], [22, -12], [-30, -38], [8, -88]]) trees.push({ x, z, y: 0, h: 8 + R() * 3, pine: false });
   {
     const trunkG = new THREE.CylinderGeometry(0.18, 0.28, 1, 7); trunkG.translate(0, 0.5, 0);
     const pineG = new THREE.ConeGeometry(1, 1, 8); pineG.translate(0, 0.5, 0);
@@ -251,18 +359,18 @@ export function buildWorld(quality = 'high') {
     let pi = 0, ri = 0;
     trees.forEach((t, i) => {
       const th = t.pine ? t.h * 0.3 : t.h * 0.45;
-      m4.compose(p.set(t.x, 0, t.z), q.identity(), s.set(1 + t.h * 0.03, th + 0.5, 1 + t.h * 0.03)); trunkI.setMatrixAt(i, m4);
-      addCyl(t.x, t.z, 0.25 + t.h * 0.008, 0, th + 0.4, null);
+      const y0 = t.y; m4.compose(p.set(t.x, y0 - 0.3, t.z), q.identity(), s.set(1 + t.h * 0.03, th + 0.8, 1 + t.h * 0.03)); trunkI.setMatrixAt(i, m4);
+      addCyl(t.x, t.z, 0.25 + t.h * 0.008, y0 - 2, y0 + th + 0.4, null);
       if (t.pine) {
         const cr = t.h * 0.22;
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.x);
-        m4.compose(p.set(t.x, th, t.z), q, s.set(cr, t.h - th, cr)); pineI.setMatrixAt(pi++, m4);
-        addSph(t.x, th + (t.h - th) * 0.25, t.z, cr * 0.75); addSph(t.x, th + (t.h - th) * 0.6, t.z, cr * 0.42);
+        m4.compose(p.set(t.x, y0 + th, t.z), q, s.set(cr, t.h - th, cr)); pineI.setMatrixAt(pi++, m4);
+        addSph(t.x, y0 + th + (t.h - th) * 0.25, t.z, cr * 0.75); addSph(t.x, y0 + th + (t.h - th) * 0.6, t.z, cr * 0.42);
       } else {
         const cr = t.h * 0.33;
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.z);
-        m4.compose(p.set(t.x, th + cr * 0.7, t.z), q, s.set(cr, cr * 0.85, cr)); roundI.setMatrixAt(ri++, m4);
-        addSph(t.x, th + cr * 0.7, t.z, cr * 0.85);
+        m4.compose(p.set(t.x, y0 + th + cr * 0.7, t.z), q, s.set(cr, cr * 0.85, cr)); roundI.setMatrixAt(ri++, m4);
+        addSph(t.x, y0 + th + cr * 0.7, t.z, cr * 0.85);
       }
     });
     for (const im of [trunkI, pineI, roundI]) { im.castShadow = true; im.receiveShadow = true; scene.add(im); }
@@ -274,7 +382,7 @@ export function buildWorld(quality = 'high') {
     for (let i = 0; i < 22; i++) {
       const a = i / 22 * Math.PI * 2 + R() * 0.2, d = 900 + R() * 300;
       const m = new THREE.Mesh(new THREE.ConeGeometry(120 + R() * 150, 60 + R() * 120, 7), hm);
-      m.position.set(Math.cos(a) * d, 0, Math.sin(a) * d); scene.add(m);
+      m.position.set(Math.cos(a) * d, terrainH(Math.cos(a) * d, Math.sin(a) * d) - 4, Math.sin(a) * d); scene.add(m);
     }
   }
 
@@ -301,7 +409,15 @@ export function buildWorld(quality = 'high') {
   // nearby-collider query
   const world = {
     scene, sun, colliders, gates, nearby: [],
-    spawn: { pos: [0, 0.03, 0], yaw: 0 },
+    spawn: { pos: [0, 0.03, 0], yaw: 0 }, spots: SPOTS, water: WATER,
+    height: terrainH,
+    ground(p) { // terrain contact for a point
+      const h = terrainH(p[0], p[2]);
+      if (p[1] >= h) return null;
+      const e = 0.4, hx = terrainH(p[0] + e, p[2]) - terrainH(p[0] - e, p[2]), hz = terrainH(p[0], p[2] + e) - terrainH(p[0], p[2] - e);
+      const nx = -hx / (2 * e), nz = -hz / (2 * e), l = Math.hypot(nx, 1, nz);
+      return { d: (h - p[1]) / l, n: [nx / l, 1 / l, nz / l], mu: 0.7 };
+    },
     pilot: [1.2, 1.7, 5.5],
     updateNearby(p, rad) {
       const out = this.nearby; out.length = 0;

@@ -13,13 +13,14 @@ const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t 
 
 // ---------------- persistent state ----------------
 const SAVE_KEY = 'fpvforge.v1';
-const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'realistic', sticks: true, mode: 'acro', view: 'fpv', staticFx: true };
+const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', view: 'fpv', staticFx: true };
 let state = { build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s) {
     state = Object.assign(state, s);
     state.settings = Object.assign(clone(DEFAULT_SETTINGS), s.settings || {});
+    if (!state.settings.v2) { state.settings.v2 = true; state.settings.mode = 'easy'; state.settings.crash = 'tough'; } // new easier defaults
     state.tune = Object.assign(clone(DEFAULT_TUNE), s.tune || {});
     state.pad = Object.assign(clone(DEFAULT_PAD), s.pad || {});
     state.build.colors = Object.assign(clone(DEFAULT_COLORS), state.build.colors || {});
@@ -199,6 +200,7 @@ function initTune() {
   slider(p, 'Gyro filter', 40, 400, 5, () => state.tune.gyroLpf, v => state.tune.gyroLpf = v, v => v + ' Hz');
   slider(p, 'Motor idle', 0.02, 0.12, 0.005, () => state.tune.idle, v => state.tune.idle = v, v => (v * 100).toFixed(1) + '%');
   slider(p, 'Angle mode limit', 20, 80, 1, () => state.tune.angleMax, v => state.tune.angleMax = v, v => v + '°');
+  const tm = $('#thrMid'); tm.checked = state.tune.thrMidHover !== false; tm.onchange = () => { state.tune.thrMidHover = tm.checked; save(); };
   const am = $('#airmode'); am.checked = state.tune.airmode; am.onchange = () => { state.tune.airmode = am.checked; save(); };
   $('#resetTune').onclick = () => { state.tune = clone(DEFAULT_TUNE); initTune(); drawRates(); save(); toast('Tune reset to defaults'); };
   const e = $('#envSettings'); e.innerHTML = '';
@@ -280,6 +282,9 @@ function ensureWorld() {
   const bt = new THREE.CanvasTexture((() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return c; })());
   blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false }));
   blob.rotation.x = -Math.PI / 2; world.scene.add(blob);
+  const ss = $('#spotSel');
+  ss.innerHTML = world.spots.map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
+  ss.onchange = () => { spot = +ss.value; resetQuad(); togglePause(false); toast(world.spots[spot].name, 1500); };
 }
 function startFlying() {
   if (spec.stats.errors.length) { toast(spec.stats.errors[0], 3000); return; }
@@ -300,8 +305,10 @@ function startFlying() {
   if (!state.seenHelp) { $('#help').classList.add('on'); state.seenHelp = true; save(); }
   resize();
 }
+let spot = 0;
 function resetQuad() {
-  quad.reset(world.spawn.pos, world.spawn.yaw);
+  const sp = world.spots[spot] || world.spots[0];
+  quad.reset([sp.pos[0], world.height(sp.pos[0], sp.pos[2]) + 0.03, sp.pos[2]], sp.yaw);
   quad.mode = quad.mode || state.settings.mode;
   lap = { next: 0, running: false, start: 0, last: null, count: 0 };
   chase.init = false;
@@ -339,13 +346,15 @@ function handleActions() {
       prevPadArm = o.armSw;
     }
     if (o.modeSw !== undefined && o.modeSw !== prevPadMode) {
-      if (prevPadMode !== null) { if (P.mode.kind === 'axis') { quad.mode = o.modeSw ? 'angle' : 'acro'; toast(quad.mode.toUpperCase()); } else if (o.modeSw) cycleMode(); }
+      if (prevPadMode !== null) { if (P.mode.kind === 'axis') { quad.mode = o.modeSw ? 'easy' : 'acro'; toast(quad.mode.toUpperCase()); } else if (o.modeSw) cycleMode(); }
       prevPadMode = o.modeSw;
     }
   }
 }
 function cycleView() { const v = ['fpv', 'chase', 'los']; state.settings.view = v[(v.indexOf(state.settings.view) + 1) % 3]; save(); toast({ fpv: 'FPV camera', chase: 'Chase camera', los: 'Line of sight' }[state.settings.view], 900); }
-function cycleMode() { const m = ['acro', 'angle', 'horizon']; quad.mode = m[(m.indexOf(quad.mode) + 1) % 3]; state.settings.mode = quad.mode; save(); toast(quad.mode.toUpperCase() + ' mode', 900); }
+const MODE_NAME = { easy: 'EASY', angle: 'ANGLE', horizon: 'HORIZON', acro: 'ACRO' };
+function cycleMode() { const m = ['easy', 'angle', 'horizon', 'acro']; quad.mode = m[(m.indexOf(quad.mode) + 1) % 4];
+  if (quad.mode === 'easy') quad.landed = !!quad.contactNow; state.settings.mode = quad.mode; save(); toast({ easy: 'EASY: self-level + height hold', angle: 'ANGLE: self-level', horizon: 'HORIZON: self-level, flips on full stick', acro: 'ACRO: full manual (real FPV)' }[quad.mode], 1600); }
 
 function checkGates(prev, cur) {
   const g = world.gates[lap.next]; if (!g) return;
@@ -392,6 +401,9 @@ function flyFrame(dt) {
     while (physAcc >= h && n < 60) { quad.step(h, world); physAcc -= h; n++; }
     if (n >= 60) physAcc = 0;
     checkGates(prev, quad.p);
+    // water: electronics + water = dead quad
+    if (!quad.crashed && quad.p[1] < world.water + 0.02 && world.height(quad.p[0], quad.p[2]) < world.water) { quad.crashed = true; quad.armed = false; quad.crashMsg = 'SPLASHED'; quad.v = quad.v.map(x => x * 0.2); }
+    if (quad.p[1] < world.water) { for (let i = 0; i < 3; i++) quad.v[i] *= 0.9; quad.w = quad.w.map(x => x * 0.9); }
     if (quad.lastImpact > 1.5) { audio.thud(quad.lastImpact); if (quad.crashed && quad.lastImpact > 4) staticT = 0.7; quad.lastImpact = 0; }
     if (quad.crashed && !quad._crashShown) { quad._crashShown = true; staticT = Math.max(staticT, 0.6); toast(quad.crashMsg + ' · press RESET', 2500); }
     if (quad.failMsg && !quad._failShown) { quad._failShown = true; toast(quad.failMsg + ' (ESC overloaded)', 3000); }
@@ -419,7 +431,7 @@ function flyFrame(dt) {
     v3.set(quad.p[0] - fx * dist, quad.p[1] + up, quad.p[2] - fz * dist);
     if (!chase.init) { chase.pos.copy(v3); chase.init = true; }
     chase.pos.lerp(v3, 1 - Math.exp(-dt * 6));
-    if (chase.pos.y < 0.15) chase.pos.y = 0.15;
+    const gh = Math.max(world.water, world.height(chase.pos.x, chase.pos.z)) + 0.15; if (chase.pos.y < gh) chase.pos.y = gh;
     camera.position.copy(chase.pos); camera.lookAt(quad.p[0], quad.p[1] + spec.wheelbase * 0.3, quad.p[2]);
     camera.fov = 70; camera.near = 0.02;
   } else {
@@ -432,13 +444,14 @@ function flyFrame(dt) {
   camera.updateProjectionMatrix();
   // shadows follow the quad
   world.sun.position.set(quad.p[0] + 60, 120, quad.p[2] + 40); world.sun.target.position.set(quad.p[0], 0, quad.p[2]);
-  if (blob.visible) { const hgt = Math.max(0, quad.p[1]); const s = (spec.wheelbase + spec.R * 2) * (1.1 + hgt * 0.1); blob.scale.set(s, s, 1); blob.position.set(quad.p[0], 0.02, quad.p[2]); blob.material.opacity = Math.max(0, 1 - hgt / 12); }
+  if (blob.visible) { const gy = world.height(quad.p[0], quad.p[2]), hgt = Math.max(0, quad.p[1] - gy); const s = (spec.wheelbase + spec.R * 2) * (1.1 + hgt * 0.1); blob.scale.set(s, s, 1); blob.position.set(quad.p[0], gy + 0.05, quad.p[2]); blob.material.opacity = Math.max(0, 1 - hgt / 12); }
   // audio
   audio.update(quad.mw, spec.parts.prop.blades, spec.cells * 4.2 * spec.kvRad * 0.8, Math.hypot(...quad.v), mode === 'fly' && !paused);
   // OSD (throttled)
   osdT -= dt; if (osdT <= 0) { osdT = 0.08; updateOSD(o); }
   staticT = Math.max(0, staticT - dt);
   $('#static').style.opacity = state.settings.staticFx && view === 'fpv' ? Math.min(1, staticT * 2) : 0;
+  input.setCenterThrottle(quad.mode === 'easy');
   input.showSticks = state.settings.sticks; input.draw();
   renderer.render(world.scene, camera);
 }
@@ -447,11 +460,11 @@ function updateOSD(o) {
   const spd = Math.hypot(...quad.v) * 3.6;
   const amps = quad.Ibatt;
   $('#osdBat').innerHTML = `<b class="${cellV < 3.3 ? 'blink' : ''}">${quad.vbatt.toFixed(1)}V</b> ${cellV.toFixed(2)}v/cell<br>${amps.toFixed(1)}A · ${quad.mAh.toFixed(0)}mAh`;
-  $('#osdMode').innerHTML = `${quad.armed ? '<b class="armed">ARMED</b>' : '<b>DISARMED</b>'} · ${quad.mode.toUpperCase()}`;
+  $('#osdMode').innerHTML = `${quad.armed ? '<b class="armed">ARMED</b>' : '<b>DISARMED</b>'} · ${MODE_NAME[quad.mode]}`;
   const t = quad.flightTime, m = Math.floor(t / 60);
   const lapTxt = lap.running ? `LAP ${fmtTime(quad.time - lap.start)}` : 'LAP --';
   $('#osdTime').innerHTML = `⏱ ${m}:${String(Math.floor(t % 60)).padStart(2, '0')}<br>${lapTxt}<br>GATE ${lap.next + 1}/${world.gates.length}<br>BEST ${fmtTime(state.best[bestKey()])}`;
-  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>ALT ${quad.p[1].toFixed(1)} m<br>THR ${(o.thr * 100).toFixed(0)}%`;
+  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>AGL ${(quad.agl ?? quad.p[1]).toFixed(1)} m<br>THR ${(o.thr * 100).toFixed(0)}%`;
   const warn = [];
   if (quad.crashed) warn.push(quad.crashMsg);
   if (quad.dead.some(d => d)) warn.push('MOTOR FAILURE');
@@ -463,7 +476,7 @@ function updateOSD(o) {
   $('#osdWarn').textContent = warn.join('  ·  ');
   $('#armBtn').textContent = quad.armed ? 'DISARM' : 'ARM';
   $('#armBtn').classList.toggle('armed', quad.armed);
-  $('#modeBtn').textContent = quad.mode.toUpperCase();
+  $('#modeBtn').textContent = MODE_NAME[quad.mode];
   $('#viewBtn').textContent = { fpv: 'FPV', chase: 'CHASE', los: 'LOS' }[state.settings.view];
 }
 

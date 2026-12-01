@@ -30,12 +30,18 @@ export class Input {
     this.pointers = new Map();
     this.showSticks = true; this.enabled = false;
     this.lastPadActive = 0; this.lastTouch = 0; this.lastKey = 0;
+    this.centerThr = false; // Easy mode: throttle stick springs to centre (= hold altitude)
     this.bind();
+  }
+  setCenterThrottle(on) {
+    if (on === this.centerThr) return;
+    this.centerThr = on;
+    if (on) { this.touch.thr = 0.5; this.kbThr = 0.5; } // leaving Easy keeps the stick mid (= hover on the throttle curve)
   }
   setPadConfig(cfg) { this.pad = Object.assign(JSON.parse(JSON.stringify(DEFAULT_PAD)), cfg || {}); }
   stickGeom() {
     const w = this.cv.clientWidth, h = this.cv.clientHeight;
-    const size = Math.min(170, Math.max(110, Math.min(w, h) * 0.34));
+    const size = Math.min(190, Math.max(120, Math.min(w, h) * 0.4));
     const m = Math.max(24, size * 0.25);
     const y = h - m - size / 2;
     return { size, L: [m + size / 2, y], R: [w - m - size / 2, y] };
@@ -48,7 +54,11 @@ export class Input {
       const [x, y] = pos(e); const g = this.stickGeom();
       const side = x < cv.clientWidth / 2 ? 'L' : 'R';
       if (y < cv.clientHeight * 0.25) return; // top strip reserved for buttons
-      this.pointers.set(e.pointerId, { side, ox: g[side][0], oy: g[side][1] });
+      // right stick (and left in Easy mode) floats: wherever your thumb lands becomes the centre
+      const float = side === 'R' || this.centerThr;
+      const p = { side, ox: g[side][0], oy: g[side][1] };
+      if (float) { p.ox = Math.max(g.size / 2, Math.min(cv.clientWidth - g.size / 2, x)); p.oy = Math.max(g.size / 2, Math.min(cv.clientHeight - g.size / 2, y)); }
+      this.pointers.set(e.pointerId, p);
       cv.setPointerCapture(e.pointerId);
       this.moveStick(e.pointerId, x, y); this.lastTouch = performance.now();
       e.preventDefault();
@@ -60,7 +70,7 @@ export class Input {
     const up = e => {
       const p = this.pointers.get(e.pointerId); if (!p) return;
       this.pointers.delete(e.pointerId);
-      if (p.side === 'L') this.touch.yaw = 0; else { this.touch.roll = 0; this.touch.pitch = 0; }
+      if (p.side === 'L') { this.touch.yaw = 0; if (this.centerThr) this.touch.thr = 0.5; } else { this.touch.roll = 0; this.touch.pitch = 0; }
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     addEventListener('keydown', e => {
@@ -118,16 +128,19 @@ export class Input {
     const pad = this.readPad();
     // keyboard: W/S throttle (holds), A/D yaw, arrows pitch/roll
     const k = this.keys;
-    if (k.has('w')) this.kbThr = Math.min(1, this.kbThr + dt * 0.8);
-    if (k.has('s')) this.kbThr = Math.max(0, this.kbThr - dt * 0.8);
-    if (k.has('x')) this.kbThr = 0;
+    if (this.centerThr) this.kbThr = 0.5 + (k.has('w') ? 0.5 : 0) - (k.has('s') ? 0.5 : 0);
+    else {
+      if (k.has('w')) this.kbThr = Math.min(1, this.kbThr + dt * 0.6);
+      if (k.has('s')) this.kbThr = Math.max(0, this.kbThr - dt * 0.6);
+      if (k.has('x')) this.kbThr = 0;
+    }
     const kb = { thr: this.kbThr, yaw: (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), pitch: (k.has('arrowup') ? 1 : 0) - (k.has('arrowdown') ? 1 : 0), roll: (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0) };
     const latest = Math.max(this.lastTouch, this.lastKey, pad ? this.lastPadActive : 0);
     let src = 'touch', o = this.touch;
     if (pad && latest === this.lastPadActive && this.lastPadActive > 0) { src = 'pad'; o = pad; }
     else if (latest === this.lastKey && this.lastKey > 0) { src = 'keys'; o = kb; }
     this.out = { thr: o.thr, yaw: o.yaw, pitch: o.pitch, roll: o.roll, source: src, armSw: pad ? pad.armSw : undefined, modeSw: pad ? pad.modeSw : undefined };
-    if (src !== 'keys') this.kbThr = this.out.thr;
+    if (src !== 'keys' && !this.centerThr) this.kbThr = this.out.thr;
     return this.out;
   }
   takeActions() { const a = this.actions; this.actions = []; return a; }
@@ -148,7 +161,9 @@ export class Input {
       ctx.beginPath(); ctx.arc(x, y, g.size * 0.16, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(label, c[0], c[1] + half + 14);
     };
-    drawStick(g.L, st.yaw, st.thr * 2 - 1, 'THROTTLE / YAW');
-    drawStick(g.R, st.roll, st.pitch, 'PITCH / ROLL');
+    const at = { L: g.L, R: g.R };
+    for (const p of this.pointers.values()) at[p.side] = [p.ox, p.oy];
+    drawStick(at.L, st.yaw, st.thr * 2 - 1, this.centerThr ? 'UP·DOWN / TURN' : 'THROTTLE / YAW');
+    drawStick(at.R, st.roll, st.pitch, this.centerThr ? 'MOVE' : 'PITCH / ROLL');
   }
 }

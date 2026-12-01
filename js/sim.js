@@ -217,6 +217,7 @@ export const DEFAULT_TUNE = {
   rates: { roll: [70, 670, 0.54], pitch: [70, 670, 0.54], yaw: [70, 540, 0.0] },
   pid: { p: 1, i: 1, d: 1, ff: 1 },
   angleMax: 55, airmode: true, idle: 0.055, gyroLpf: 150,
+  thrMidHover: true, thrExpo: 0.35,
 };
 
 // ---------- the simulation ----------
@@ -228,6 +229,7 @@ export class Quad {
   }
   reset(pos, yaw) {
     const s = this.spec;
+    this.altI = 0;
     this.p = [pos[0], pos[1] - s.contacts.reduce((m, c) => Math.min(m, c[1]), 0) + 0.002, pos[2]];
     this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.q = qFromAxisAngle(0, 1, 0, yaw || 0);
@@ -256,9 +258,9 @@ export class Quad {
   setInputs(thr, roll, pitch, yaw) { this.in = [thr, roll, pitch, yaw]; }
   arm(on) {
     if (on && (this.crashed)) return 'CRASHED: reset first';
-    if (on && this.in && this.in[0] > 0.06) return 'THROTTLE';
+    if (on && this.in && this.in[0] > (this.mode === 'easy' ? 0.6 : 0.06)) return 'THROTTLE';
     if (on && this.spec.stats.errors.length) return 'BUILD INVALID';
-    this.armed = on; if (on) { this.iTerm = [0, 0, 0]; }
+    this.armed = on; if (on) { this.iTerm = [0, 0, 0]; this.altI = 0; this.landed = true; }
     return '';
   }
   rand() { // deterministic-ish noise
@@ -279,14 +281,21 @@ export class Quad {
       -actualRate(yIn, ...t.rates.yaw),
       -actualRate(rIn, ...t.rates.roll),
     ];
-    if (this.mode === 'angle' || this.mode === 'horizon') {
+    const easy = this.mode === 'easy';
+    if (easy) des[1] *= 0.55;
+    if (this.mode === 'angle' || this.mode === 'horizon' || easy) {
       // target attitude: tilt from sticks, keep heading. Compute error between body up and target up (in body frame)
-      const maxA = t.angleMax * Math.PI / 180;
+      const maxA = (easy ? Math.min(32, t.angleMax) : t.angleMax) * Math.PI / 180;
       const fwd = qRot(this.q, 0, 0, -1, [0, 0, 0]);
       const hd = Math.atan2(fwd[0], -fwd[2]);
       // target up vector in world: pitch forward tilts up toward heading, roll right tilts up to the right
-      const tp = pIn * maxA, tr = rIn * maxA;
       const ch = Math.cos(hd), sh = Math.sin(hd);
+      let tp = pIn * maxA, tr = rIn * maxA;
+      if (easy && !this.landed) { // auto-brake: lean against drift when the stick is released
+        const vf = this.v[0] * sh - this.v[2] * ch, vr = this.v[0] * ch + this.v[2] * sh;
+        tp += -clamp(0.07 * vf, -0.45, 0.45) * (1 - Math.abs(pIn));
+        tr += -clamp(0.07 * vr, -0.45, 0.45) * (1 - Math.abs(rIn));
+      }
       // heading forward (sh, 0, -ch), right (ch, 0, sh)
       let ux = Math.sin(tp) * sh + Math.sin(tr) * ch, uz = -Math.sin(tp) * ch + Math.sin(tr) * sh;
       let uy = Math.sqrt(Math.max(0.05, 1 - ux * ux - uz * uz));
@@ -294,9 +303,9 @@ export class Quad {
       // rotation that brings body up (0,1,0) onto tb: axis = up x tb = (tb.z, 0, -tb.x)
       let axx = tb[2], axz = -tb[0], len = Math.hypot(axx, axz);
       if (len < 1e-4) { axx = 1; axz = 0; len = 1; }
-      const ang = Math.atan2(len, tb[1]), kl = 9 * ang / len;
+      const ang = Math.atan2(len, tb[1]), kl = (easy ? 6 : 9) * ang / len;
       const lvl = [axx * kl, 0, axz * kl];
-      if (this.mode === 'angle') { des[0] = lvl[0]; des[2] = lvl[2]; }
+      if (this.mode !== 'horizon') { des[0] = lvl[0]; des[2] = lvl[2]; }
       else { const h = 1 - Math.max(Math.abs(rIn), Math.abs(pIn)); des[0] = des[0] * (1 - h) + lvl[0] * h; des[2] = des[2] * (1 - h) + lvl[2] * h; }
     }
     const kp = 30 * t.pid.p, ki = 40 * t.pid.i, kd = 0.12 * t.pid.d, kff = 0.6 * t.pid.ff;
@@ -315,12 +324,12 @@ export class Quad {
       const alphaDes = yawK * (kp * e - (i === 1 ? 0 : kd) * this.dF[i] + ki * this.iTerm[i]) + kff * ffl;
       const iRelax = Math.abs(ff) > 30 ? 0.2 : 1;
       // I-term: hold off on the ground at low throttle (prevents wind-up flips on take-off)
-      if (this.armed && !(this.contactNow && thrIn < 0.25)) this.iTerm[i] = clamp(this.iTerm[i] + e * dt * iRelax, -8, 8);
+      if (this.armed && !(this.contactNow && (easy || thrIn < 0.25))) this.iTerm[i] = clamp(this.iTerm[i] + e * dt * iRelax, -8, 8);
       else this.iTerm[i] *= 0.98;
       u[i] = Iax[i] * alphaDes / (this.auth[i] * aScale);
     }
     // mixer (x: front motors raise nose? torque_x = -z*T, front z<0 => +x torque)
-    const thr = clamp(thrIn, 0, 1);
+    const thr = easy ? this.altHold(thrIn, dt) : this.throttleCurve(thrIn);
     const mix = [0, 0, 0, 0];
     let lo = Infinity, hi = -Infinity;
     for (let k = 0; k < 4; k++) {
@@ -335,9 +344,34 @@ export class Quad {
     const idle = t.idle;
     for (let k = 0; k < 4; k++) {
       let c = clamp(base + mix[k], 0, 1);
-      if (!t.airmode && thr < 0.03) c = 0;
+      if ((!t.airmode || easy) && thr < 0.03) c = 0;
       this.cmd[k] = this.armed && !this.dead[k] ? idle + (1 - idle) * c : 0;
     }
+  }
+
+  // Betaflight-style throttle curve: mid-stick = hover throttle, flattened around the middle for fine control
+  throttleCurve(x) {
+    x = clamp(x, 0, 1);
+    const t = this.tune;
+    if (!t.thrMidHover) return x;
+    const mid = clamp(this.spec.stats.hoverDuty * (this.spec.cells * 3.8) / Math.max(1, this.vbatt) * 1.04, 0.08, 0.85);
+    const e = t.thrExpo ?? 0.35, f = u => (1 - e) * u + e * u * u * u;
+    return x >= 0.5 ? mid + (1 - mid) * f((x - 0.5) * 2) : mid - mid * f((0.5 - x) * 2);
+  }
+  // Easy mode: throttle stick commands climb / sink rate; centre holds altitude
+  altHold(x, dt) {
+    const s = this.spec;
+    let st = (clamp(x, 0, 1) - 0.5) * 2;
+    st = Math.abs(st) < 0.08 ? 0 : (st - Math.sign(st) * 0.08) / 0.92;
+    const vzDes = st > 0 ? st * 5 : st * 3.5;
+    if (this.contactNow && vzDes <= 0.05 && this.v[1] < 0.3) this.landed = true;
+    if (this.landed) { if (vzDes > 0.4) this.landed = false; else { this.altI = 0; return 0; } }
+    const err = vzDes - this.v[1];
+    if (Math.abs(st) < 0.3) this.altI = clamp((this.altI || 0) + err * dt, -3, 3);
+    const aDes = 4 * err + 2 * this.altI;
+    const up = qRot(this.q, 0, 1, 0, [0, 0, 0])[1];
+    const W = s.mass * G, Treq = Math.max(0, s.mass * (G + aDes) / Math.max(0.5, up));
+    return clamp(s.stats.hoverDuty * Math.sqrt(Treq / W) * (s.cells * 3.8) / Math.max(1, this.vbatt), 0, 1);
   }
 
   step(dt, world) {
@@ -353,7 +387,8 @@ export class Quad {
     const rPack = s.rCell * s.cells * (1 + Math.max(0, this.Ibatt / (s.capAh * s.battC) - 1) * 0.8) * (1 + (1 - this.soc) * 0.4);
     const vOpen = s.cells * ocv(this.soc, s.chem);
     this.vbatt = Math.max(s.cells * 2.5, vOpen - this.Ibatt * rPack);
-    const height = this.p[1];
+    const height = world && world.height ? this.p[1] - world.height(this.p[0], this.p[2]) : this.p[1];
+    this.agl = height;
     let F = [0, 0, 0], T = [0, 0, 0], Ib = 0, totalW = 0;
     for (let k = 0; k < 4; k++) {
       const m = s.motors[k], r = m.pos;
@@ -467,7 +502,8 @@ export class Quad {
       pw[0] = this.p[0] + rw[0] + this.v[0] * dt; pw[1] = this.p[1] + rw[1] + this.v[1] * dt; pw[2] = this.p[2] + rw[2] + this.v[2] * dt;
       // deepest penetration among colliders
       let best = null;
-      if (pw[1] < 0) best = { d: -pw[1], n: [0, 1, 0], mu: 0.7 };
+      if (world.ground) best = world.ground(pw);
+      else if (pw[1] < 0) best = { d: -pw[1], n: [0, 1, 0], mu: 0.7 };
       for (let i = 0; i < cols.length; i++) {
         const h = world.penetrate(cols[i], pw);
         if (h && (!best || h.d > best.d)) best = h;

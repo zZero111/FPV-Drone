@@ -158,7 +158,8 @@ body.paused #pause { display: flex; }
     <h3>PID &amp; filters</h3>
     <div id="pids"></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="airmode" type="checkbox"> Air mode (full control at zero throttle)</label></div>
-    <div class="row"><span class="grow muted">Start in flight mode</span><select id="modeSel" style="width:auto"><option value="acro">Acro (rate)</option><option value="angle">Angle (self-level)</option><option value="horizon">Horizon</option></select></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="thrMid" type="checkbox"> Mid-stick = hover throttle (throttle curve)</label></div>
+    <div class="row"><span class="grow muted">Start in flight mode</span><select id="modeSel" style="width:auto"><option value="easy">Easy (self-level + height hold)</option><option value="angle">Angle (self-level)</option><option value="horizon">Horizon</option><option value="acro">Acro (rate, real FPV)</option></select></div>
     <button id="resetTune">Reset tune to defaults</button>
     <h3>Environment</h3>
     <div id="envSettings"></div>
@@ -210,6 +211,8 @@ body.paused #pause { display: flex; }
   <h2>Paused</h2>
   <div class="btns">
     <button id="resumeBtn" class="primary">Resume</button>
+    <label class="muted" style="margin-top:6px">Fly at</label>
+    <select id="spotSel"></select>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>
   </div>
@@ -217,12 +220,12 @@ body.paused #pause { display: flex; }
 <div id="help"><div class="card help">
   <h2>How to fly</h2>
   <ol>
-    <li>Pull the throttle all the way down, then press <b>ARM</b>. Props spin at idle.</li>
-    <li>Raise throttle gently to take off. Hover is around the throttle % shown in the garage.</li>
-    <li><b>Acro</b> mode (default, like real FPV): the sticks set rotation <i>rate</i>. The quad holds whatever angle you leave it at, so you tilt forward and add throttle to fly forward, then level it back out yourself.</li>
-    <li><b>Angle</b> mode self-levels when you let go of the stick. Good for learning. <b>Horizon</b> mixes the two.</li>
-    <li>Fly through the glowing gate to start a lap. Gates are numbered 1–8.</li>
-    <li>Watch the battery: voltage sags under load, and below about 3.3V per cell it's time to land.</li>
+    <li>You start in <b>EASY</b> mode. Press <b>ARM</b>; the props spin at idle.</li>
+    <li><b>Left stick:</b> push up to climb, pull down to descend, let go to hold height. Left/right turns.</li>
+    <li><b>Right stick:</b> tilt to fly that way. Let go and the quad levels out and brakes to a stop. Sticks float: put your thumb down anywhere on that side.</li>
+    <li>Tap the mode button to step up: <b>ANGLE</b> (self-level, you control throttle) → <b>HORIZON</b> → <b>ACRO</b> (full manual, how real FPV pilots fly: the quad holds whatever angle you leave it at). In those modes mid-stick throttle is roughly hover.</li>
+    <li>Pause (☰) to fly a different spot: race field, bando, mountain, river bridge, forest, power lines.</li>
+    <li>Fly through the glowing gate on the race field to start a lap. Don't land in the water!</li>
   </ol>
   <div class="btns"><button id="helpClose" class="primary">Got it</button></div>
 </div></div>
