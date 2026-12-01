@@ -65,6 +65,13 @@ h4 { margin: 12px 0 2px; font-size: 13px; }
 .look label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
 .look input[type=color] { width: 100%; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: none; padding: 2px; }
 .map button { padding: 4px 10px; font-size: 12px; }
+.map.clash select { border-color: var(--bad); color: #ffb3b3; }
+#conflicts { color: #ffb3b3; font-size: 13px; margin: 6px 0; }
+.primarybtn { width: 100%; background: var(--accent); color: #1a1006; border: 0; font-weight: 800; padding: 11px; margin: 4px 0; }
+#wizard { display: none; background: var(--panel2); border: 2px solid var(--accent); border-radius: 12px; padding: 12px; margin: 8px 0; }
+#wizard.on { display: block; }
+#wizText { font-weight: 700; font-size: 15px; }
+#wizState { color: var(--accent); min-height: 1.3em; margin-top: 6px; font-variant-numeric: tabular-nums; }
 #bindMsg { color: var(--accent); font-weight: 700; min-height: 1.2em; margin: 4px 0; }
 .slider { display: grid; grid-template-columns: 130px 1fr 70px; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
 .slider label { color: var(--muted); }
@@ -92,7 +99,8 @@ body.flying #sticks, body.flying #fly, body.flying #osd, body.flying #static { d
 #osdBat { left: calc(14px + env(safe-area-inset-left)); top: 62px; }
 #osdTime { right: calc(14px + env(safe-area-inset-right)); top: 62px; text-align: right; }
 #osdMode { left: 50%; transform: translateX(-50%); top: 62px; white-space: nowrap; }
-#osdTel { left: calc(14px + env(safe-area-inset-left)); top: 40%; }
+#osdTel { left: calc(14px + env(safe-area-inset-left)); top: 104px; }
+@media (max-height: 520px) { #osd { font-size: 12px; } #osdBat, #osdTime, #osdMode { top: 52px; } #osdTel { top: 86px; } #osdWarn { top: 24%; font-size: 14px; } }
 #osdWarn { left: 50%; top: 30%; transform: translateX(-50%); color: #ffdd57; font-size: 16px; white-space: nowrap; }
 #osdCross { left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid rgba(255,255,255,.7); border-radius: 50%; box-shadow: 0 0 2px #000; }
 #osd .armed { color: #ff5050; }
@@ -199,8 +207,10 @@ body.paused #pause { display: flex; }
   <section class="tab" id="tab-controls">
     <h3>Controller / radio</h3>
     <p id="padStatus" class="muted"></p>
-    <div class="row"><span class="grow muted">Layout</span><select id="padPreset" style="width:auto"><option value="gamepad">Gamepad (mode 2)</option><option value="gamepad1">Gamepad (mode 1)</option><option value="radio">RC radio, USB joystick (AETR)</option><option value="custom">Custom</option></select></div>
-    <p class="muted" style="margin:4px 0">Easiest setup: press <b>Bind</b> next to a control, then move that stick or press that button.</p>
+    <div class="row"><span class="grow muted">Layout</span><select id="padPreset" style="width:auto"><option value="gamepad">Gamepad (mode 2, left stick = throttle)</option><option value="gamepadTrig">Gamepad, throttle on right trigger (RT)</option><option value="gamepad1">Gamepad (mode 1)</option><option value="radio">RC radio, USB joystick (AETR)</option><option value="custom">Custom</option></select></div>
+    <button id="wizBtn" class="primarybtn">🎮 Setup wizard (recommended)</button>
+    <div id="wizard"><div id="wizText"></div><div id="wizState"></div><div class="row"><button id="wizSkip">Skip</button><button id="wizCancel" class="ghost">Cancel</button></div></div>
+    <p class="muted" style="margin:6px 0">Or fix one control: press <b>Bind</b>, then move that stick or press that button.</p>
     <div id="bindMsg"></div>
     <div class="map"><span>Throttle</span><select id="mapThr"></select><label><input id="mapThrInv" type="checkbox"> inv</label><button data-bind="thr">Bind</button></div>
     <div class="map"><span>Yaw</span><select id="mapYaw"></select><label><input id="mapYawInv" type="checkbox"> inv</label><button data-bind="yaw">Bind</button></div>
@@ -210,6 +220,7 @@ body.paused #pause { display: flex; }
     <div class="map"><span>Mode</span><select id="mapMode"></select><span></span><button data-bind="mode">Bind</button></div>
     <div class="map"><span>Reset</span><select id="mapReset"></select><span></span><button data-bind="reset">Bind</button></div>
     <div class="map"><span>Camera</span><select id="mapView"></select><span></span><button data-bind="view">Bind</button></div>
+    <div id="conflicts"></div>
     <div id="padSliders"></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="rumbleChk" type="checkbox"> Rumble on hits and crashes</label></div>
     <div class="row"><button id="calBtn">Calibrate sticks</button><button id="calClear" class="ghost">Clear</button></div>

@@ -265,9 +265,9 @@ export class Quad {
     this.auth = [ax * dTdc, 4 * (dQdc + s.Jrot * dWdc * 15), az * dTdc];
   }
   setInputs(thr, roll, pitch, yaw) { this.in = [thr, roll, pitch, yaw]; }
-  arm(on) {
+  arm(on, lenient) {
     if (on && (this.crashed)) return 'CRASHED: reset first';
-    if (on && this.in && this.in[0] > (this.mode === 'easy' ? 0.6 : 0.06)) return 'THROTTLE';
+    if (on && this.in && this.in[0] > (this.mode === 'easy' || lenient ? 0.6 : 0.06)) return 'THROTTLE';
     if (on && this.spec.stats.errors.length) return 'BUILD INVALID';
     this.armed = on; if (on) { this.iTerm = [0, 0, 0]; this.altI = 0; this.landed = true; }
     return '';

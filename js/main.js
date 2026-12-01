@@ -3,7 +3,7 @@ import { PART_LISTS, PRESETS, DEFAULT_COLORS, defaultBuild, normalizeBuild, EXTR
 import { deriveSpec, Quad, PHYS_HZ, DEFAULT_TUNE, actualRate, qRot } from './sim.js';
 import { buildDroneModel } from './model.js';
 import { buildWorld, TRACKS } from './world.js';
-import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH } from './input.js';
+import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH, RADIO_RE } from './input.js';
 import { DroneAudio } from './audio.js';
 
 const $ = s => document.querySelector(s);
@@ -266,8 +266,9 @@ let calibrating = null;
 function initControls() {
   const P = state.pad;
   const chSel = (id, ch) => {
-    const el = $(id); el.innerHTML = [...Array(8)].map((_, i) => `<option value="${i}">Axis ${i}</option>`).join('');
-    el.value = P[ch].axis; el.onchange = () => { P[ch].axis = +el.value; input.setPadConfig(P); save(); };
+    const el = $(id); el.innerHTML = [...Array(8)].map((_, i) => `<option value="${i}">Axis ${i}</option>`).join('') + '<option value="b7">Right trigger (RT)</option><option value="b6">Left trigger (LT)</option>';
+    el.value = P[ch].btn != null ? 'b' + P[ch].btn : String(P[ch].axis);
+    el.onchange = () => { if (el.value[0] === 'b') { P[ch].btn = +el.value.slice(1); } else { delete P[ch].btn; P[ch].axis = +el.value; } P.preset = 'custom'; input.setPadConfig(P); save(); showConflicts(); };
     const inv = $(id + 'Inv'); inv.checked = P[ch].inv; inv.onchange = () => { P[ch].inv = inv.checked; input.setPadConfig(P); save(); };
   };
   chSel('#mapThr', 'thr'); chSel('#mapYaw', 'yaw'); chSel('#mapPitch', 'pitch'); chSel('#mapRoll', 'roll');
@@ -304,22 +305,121 @@ function initControls() {
     const el = $(id);
     el.innerHTML = [...Array(16)].map((_, i) => `<option value="button:${i}">Button ${i}</option>`).join('') + [...Array(8)].map((_, i) => `<option value="axis:${i}">Switch on axis ${i}</option>`).join('');
     el.value = `${P[key].kind}:${P[key].index}`;
-    el.onchange = () => { const [k, i] = el.value.split(':'); P[key] = { kind: k, index: +i, thresh: k === 'axis' ? 0.5 : 0.5 }; input.setPadConfig(P); save(); };
+    el.onchange = () => { const [k, i] = el.value.split(':'); P[key] = { kind: k, index: +i, thresh: 0.5 }; P.preset = 'custom'; input.setPadConfig(P); save(); showConflicts(); };
   };
   swSel('#mapArm', 'arm'); swSel('#mapMode', 'mode'); swSel('#mapReset', 'reset'); swSel('#mapView', 'view');
   $('#padPreset').value = P.preset || 'gamepad';
   $('#padPreset').onchange = e => { if (!PAD_PRESETS[e.target.value]) return; Object.assign(P, clone(PAD_PRESETS[e.target.value]), { preset: e.target.value }); input.setPadConfig(P); save(); initControls(); };
   $('#calBtn').onclick = () => {
-    if (!calibrating) { calibrating = {}; $('#calBtn').textContent = 'Finish calibration'; toast('Move every stick and switch to its limits, then press Finish'); }
-    else { P.cal = calibrating; calibrating = null; input.setPadConfig(P); save(); $('#calBtn').textContent = 'Calibrate sticks'; toast('Calibration saved'); }
+    if (!calibrating) { calibrating = {}; $('#calBtn').textContent = 'Finish calibration'; toast('Move every stick to its limits, then let go (throttle DOWN) and press Finish', 4000); }
+    else {
+      const gp = input.findPad(), cal = {};
+      for (const [i, c] of Object.entries(calibrating)) {
+        // centre = where the stick rests now; the throttle stick doesn't centre, so use the middle of its range
+        const rest = gp ? gp.axes[i] : (c[0] + c[1]) / 2;
+        cal[i] = { min: c[0], max: c[1], center: +i === P.thr.axis ? (c[0] + c[1]) / 2 : rest };
+      }
+      P.cal = cal; calibrating = null; input.setPadConfig(P); save(); $('#calBtn').textContent = 'Calibrate sticks'; toast('Calibration saved');
+    }
   };
+  $('#wizBtn').onclick = startWizard;
+  $('#wizSkip').onclick = () => wizardNext(true);
+  $('#wizCancel').onclick = () => { wiz = null; $('#wizard').classList.remove('on'); };
+  showConflicts();
   $('#calClear').onclick = () => { P.cal = {}; input.setPadConfig(P); save(); toast('Calibration cleared'); };
+}
+// ---- controller conflicts: two controls on the same axis / button
+function showConflicts() {
+  const P = state.pad, uses = {};
+  const note = (key, name) => (uses[key] = uses[key] || []).push(name);
+  for (const ch of ['thr', 'yaw', 'pitch', 'roll']) note(P[ch].btn != null ? 'button:' + P[ch].btn : 'axis:' + P[ch].axis, ch);
+  for (const sw of ['arm', 'mode', 'reset', 'view']) if (P[sw]) note(P[sw].kind + ':' + P[sw].index, sw);
+  const NAMES = { thr: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll', arm: 'Arm', mode: 'Mode', reset: 'Reset', view: 'Camera' };
+  const bad = Object.entries(uses).filter(([, v]) => v.length > 1);
+  for (const row of $$('#tab-controls .map')) row.classList.remove('clash');
+  bad.forEach(([, v]) => v.forEach(n => { const b = $(`[data-bind=${n}]`); if (b) b.closest('.map').classList.add('clash'); }));
+  $('#conflicts').innerHTML = bad.map(([k, v]) => `⚠️ ${v.map(n => NAMES[n]).join(' and ')} both use ${k.replace(':', ' ')}. Re-bind one of them.`).join('<br>');
+}
+
+// ---- guided controller setup: works out axis, direction, centre and range for each stick
+let wiz = null;
+const WIZ_STEPS = [
+  { id: 'rest', text: 'Let go of every stick and put the THROTTLE all the way DOWN. Then press Next.', manual: true },
+  { id: 'thr', text: 'Push the THROTTLE stick all the way UP and hold it (or pull the trigger you want as throttle).' },
+  { id: 'yaw', text: 'Push the YAW stick (throttle stick, sideways) all the way RIGHT and hold.' },
+  { id: 'pitch', text: 'Push the PITCH stick (right stick) all the way UP / forward and hold.' },
+  { id: 'roll', text: 'Push the ROLL stick (right stick, sideways) all the way RIGHT and hold.' },
+  { id: 'arm', text: 'Press the button, or flip the switch, you want to ARM with. (Skip to keep the current one.)', sw: true },
+  { id: 'mode', text: 'Press the button, or flip the switch, to change FLIGHT MODE. (Skip to keep the current one.)', sw: true },
+];
+function startWizard() {
+  const gp = input.findPad();
+  if (!gp) { toast('Connect your controller and press any button first', 2500); return; }
+  wiz = { step: 0, used: new Set(), hold: 0, res: {}, cal: {} };
+  $('#wizard').classList.add('on'); wizardShow();
+}
+function wizardShow() {
+  const st = WIZ_STEPS[wiz.step];
+  $('#wizText').textContent = `Step ${wiz.step + 1}/${WIZ_STEPS.length}: ${st.text}`;
+  $('#wizSkip').textContent = st.manual ? 'Next' : 'Skip';
+  $('#wizState').textContent = '';
+}
+function wizardNext(skipped) {
+  if (!wiz) return;
+  const st = WIZ_STEPS[wiz.step];
+  if (st.manual) { const gp = input.findPad(); if (!gp) return; wiz.rest = gp.axes.slice(); }
+  else if (skipped && !st.sw) { toast('Every stick is needed. Move it a bit further if it isn\'t being detected.', 2500); return; }
+  wiz.step++; wiz.hold = 0; wiz.base = null; wiz.cand = -1; wiz.wait = false;
+  if (wiz.step >= WIZ_STEPS.length) return wizardFinish();
+  const gp = input.findPad(); wiz.base = gp ? gp.axes.slice() : wiz.rest; wiz.baseBtn = gp ? gp.buttons.map(b => b.pressed) : [];
+  wizardShow();
+}
+function wizardFinish() {
+  const P = state.pad, r = wiz.res;
+  for (const ch of ['thr', 'yaw', 'pitch', 'roll']) if (r[ch]) P[ch] = r[ch].btn != null ? { btn: r[ch].btn, axis: 0, inv: false } : { axis: r[ch].axis, inv: r[ch].inv };
+  for (const sw of ['arm', 'mode']) if (r[sw]) P[sw] = r[sw];
+  P.cal = Object.assign({}, P.cal, wiz.cal); P.preset = 'custom';
+  input.setPadConfig(P); save(); wiz = null; $('#wizard').classList.remove('on'); initControls();
+  toast('Controller set up! Check the bars below: centred sticks should read 0.', 3500);
+}
+function wizardTick(gp) {
+  if (!wiz || !gp || wiz.wait) return;
+  const st = WIZ_STEPS[wiz.step];
+  if (st.manual) { $('#wizState').textContent = 'Waiting for you to press Next…'; return; }
+  if (!wiz.base) { wiz.base = gp.axes.slice(); wiz.baseBtn = gp.buttons.map(b => b.pressed); }
+  if (st.sw) {
+    const bi = gp.buttons.findIndex((b, i) => b.pressed && !wiz.baseBtn[i]);
+    if (bi >= 0) { wiz.res[st.id] = { kind: 'button', index: bi, thresh: 0.5 }; $('#wizState').textContent = `✓ Button ${bi}`; wiz.wait = true; return setTimeout(() => wizardNext(), 500); }
+  }
+  // biggest deflection from where the sticks rested, on an axis not used yet
+  let best = -1, bd = 0;
+  gp.axes.forEach((v, i) => { if (wiz.used.has(i)) return; const d = v - wiz.base[i]; if (Math.abs(d) > Math.abs(bd)) { bd = d; best = i; } });
+  if (st.id === 'thr') { // a pulled trigger counts as the throttle too
+    const tb = [7, 6].find(i => gp.buttons[i] && gp.buttons[i].value > 0.7);
+    if (tb !== undefined) { wiz.res.thr = { btn: tb, inv: false }; $('#wizState').textContent = `✓ ${tb === 7 ? 'Right' : 'Left'} trigger. Let go.`; wiz.wait = true; return setTimeout(() => wizardNext(), 700); }
+  }
+  if (best < 0 || Math.abs(bd) < (st.sw ? 0.8 : 0.45)) { wiz.cand = -1; $('#wizState').textContent = st.sw ? '' : 'Waiting for movement…'; return; }
+  if (wiz.cand !== best) { wiz.cand = best; wiz.hold = performance.now(); }
+  $('#wizState').textContent = `Detected axis ${best}… hold it`;
+  if (performance.now() - wiz.hold < 400) return; // hold steady for 0.4 s
+  const v = gp.axes[best], rest = wiz.rest ? wiz.rest[best] : wiz.base[best];
+  wiz.used.add(best);
+  if (st.sw) { wiz.res[st.id] = { kind: 'axis', index: best, thresh: rest + (v - rest) / 2, invSw: v < rest }; }
+  else {
+    wiz.res[st.id] = { axis: best, inv: v < rest };
+    const lo = Math.min(v, rest), hi = Math.max(v, rest);
+    if (st.id === 'thr') wiz.cal[best] = { min: lo, max: hi, center: (lo + hi) / 2 }; // rest = throttle down, v = throttle up
+    else { const span = Math.abs(v - rest); wiz.cal[best] = { min: rest - span, max: rest + span, center: rest }; } // sprung stick: symmetric around its rest point
+  }
+  $('#wizState').textContent = `✓ Axis ${best}${v < rest ? ' (inverted)' : ''}. Let go.`;
+  wiz.wait = true; setTimeout(() => wizardNext(), 700);
 }
 function updateControlsTab() {
   const gp = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(p => p && p.connected);
   $('#padStatus').textContent = gp ? `Connected: ${gp.id}${gp.mapping === 'standard' ? ' (standard layout: Start = pause)' : ''}` : 'No controller detected. Plug in a gamepad or your radio (USB joystick mode) and press any button.';
   const box = $('#axes');
   if (!gp) { box.innerHTML = ''; return; }
+  wizardTick(gp);
   if (box.children.length !== gp.axes.length) box.innerHTML = gp.axes.map((_, i) => `<div class="axis"><span>Axis ${i}</span><div class="bar"><i></i></div><b></b></div>`).join('');
   gp.axes.forEach((v, i) => {
     const el = box.children[i]; el.querySelector('i').style.width = ((v + 1) * 50) + '%'; el.querySelector('b').textContent = v.toFixed(2);
@@ -419,7 +519,8 @@ function respawn() {
 }
 
 function doArm(on) {
-  const msg = quad.arm(on);
+  const P = state.pad, sprung = input.out.source === 'pad' && P.thr.btn == null && P.preset !== 'radio';
+  const msg = quad.arm(on, sprung);
   if (msg === 'THROTTLE') toast('Lower the throttle fully to arm');
   else if (msg) toast(msg);
 }
@@ -673,7 +774,19 @@ $('#resetBtn').onclick = resetQuad;
 $('#menuBtn').onclick = () => togglePause(true);
 $('#resumeBtn').onclick = () => togglePause(false);
 $('#tiltBtn').onclick = () => { input.recenterTilt(); togglePause(false); toast('Tilt re-centred', 900); };
-addEventListener('gamepadconnected', e => { toast(`Controller connected: ${e.gamepad.id.slice(0, 40)}`, 2500); });
+addEventListener('gamepadconnected', e => {
+  const gp = e.gamepad, P = state.pad;
+  P.seen = P.seen || {};
+  let msg = `Controller connected: ${gp.id.slice(0, 40)}`;
+  if (!P.seen[gp.id] && P.preset !== 'custom') { // first time we see this device: pick a sensible layout
+    const preset = RADIO_RE.test(gp.id) ? 'radio' : gp.mapping === 'standard' ? 'gamepad' : null;
+    if (preset) { Object.assign(P, clone(PAD_PRESETS[preset]), { preset, cal: {} }); input.setPadConfig(P); msg += preset === 'radio' ? ' · radio layout' : ' · gamepad layout'; }
+    else msg += ' · unknown layout: run Controls → Setup wizard';
+  }
+  P.seen[gp.id] = true; save();
+  if (mode === 'garage') initControls();
+  toast(msg, 3500);
+});
 addEventListener('gamepaddisconnected', () => toast('Controller disconnected', 2000));
 $('#garageBtn').onclick = backToGarage;
 $('#helpBtn').onclick = () => $('#help').classList.add('on');

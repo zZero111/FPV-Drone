@@ -15,6 +15,8 @@ export const DEFAULT_PAD = {
 export const PAD_PRESETS = {
   gamepad: { thr: { axis: 1, inv: true }, yaw: { axis: 0, inv: false }, pitch: { axis: 3, inv: true }, roll: { axis: 2, inv: false },
     arm: { kind: 'button', index: 5, thresh: 0.5 }, mode: { kind: 'button', index: 4, thresh: 0.5 } },
+  gamepadTrig: { thr: { btn: 7, inv: false }, yaw: { axis: 0, inv: false }, pitch: { axis: 3, inv: true }, roll: { axis: 2, inv: false },
+    arm: { kind: 'button', index: 5, thresh: 0.5 }, mode: { kind: 'button', index: 4, thresh: 0.5 } },
   gamepad1: { thr: { axis: 3, inv: true }, yaw: { axis: 0, inv: false }, pitch: { axis: 1, inv: true }, roll: { axis: 2, inv: false },
     arm: { kind: 'button', index: 5, thresh: 0.5 }, mode: { kind: 'button', index: 4, thresh: 0.5 } },
   radio: { thr: { axis: 2, inv: false }, yaw: { axis: 3, inv: false }, pitch: { axis: 1, inv: false }, roll: { axis: 0, inv: false },
@@ -28,6 +30,20 @@ export const STICK_MODES = {
   4: { L: ['roll', 'thr'], R: ['yaw', 'pitch'] },
 };
 export const DEFAULT_TOUCH = { stickMode: 2, size: 1, opacity: 1, tilt: false, tiltSens: 1, tiltInvP: false, tiltInvR: false, vibrate: true };
+
+// raw axis value -> -1..1 using a calibration { min, max, center } (older saves used [min, max])
+export function normAxis(v, cal) {
+  if (cal) {
+    if (Array.isArray(cal)) cal = { min: cal[0], max: cal[1] };
+    if (cal.max - cal.min > 0.2) {
+      const ce = cal.center ?? (cal.min + cal.max) / 2;
+      v = v >= ce ? (v - ce) / Math.max(0.05, cal.max - ce) : (v - ce) / Math.max(0.05, ce - cal.min);
+    }
+  }
+  return Math.max(-1, Math.min(1, v));
+}
+// RC radios in USB joystick mode: names commonly reported by EdgeTX / OpenTX / Ghost / Crossfire etc.
+export const RADIO_RE = /radiomaster|edgetx|opentx|frsky|taranis|jumper|tx16|tx12|zorro|boxer|pocket|betafpv|literadio|tbs|tango|mambo|flysky|crossfire|elrs|expresslrs|rc ?joystick|stm32/i;
 
 export class Input {
   constructor(overlay) {
@@ -198,10 +214,9 @@ export class Input {
     if (this.binding) { this.checkBind(gp); return null; }
     const c = this.pad;
     const ax = (ch) => {
-      const a = c[ch]; let v = gp.axes[a.axis] ?? 0;
-      const cal = c.cal[a.axis];
-      if (cal && cal[1] - cal[0] > 0.2) v = (v - cal[0]) / (cal[1] - cal[0]) * 2 - 1;
-      v = Math.max(-1, Math.min(1, v));
+      const a = c[ch]; let v;
+      if (a.btn != null) v = ((gp.buttons[a.btn] && gp.buttons[a.btn].value) || 0) * 2 - 1; // trigger 0..1 -> -1..1
+      else v = normAxis(gp.axes[a.axis] ?? 0, c.cal[a.axis]);
       if (a.inv) v = -v;
       return v;
     };
@@ -219,9 +234,13 @@ export class Input {
     if (gp.mapping === 'standard') { // Start = pause, Select = camera
       const st = !!(gp.buttons[9] && gp.buttons[9].pressed); if (st && !this.padPrev.start) this.actions.push('menu'); this.padPrev.start = st;
     }
-    // detect activity so we know which device is in use
-    const sig = gp.axes.map(a => a.toFixed(2)).join() + gp.buttons.map(b => b.pressed ? 1 : 0).join();
-    if (sig !== this.padSig) { this.padSig = sig; this.lastPadActive = performance.now(); }
+    // detect real activity (ignore jitter on noisy axes) so we know which device is in use
+    const st = this.padStable;
+    let moved = !st || st.axes.length !== gp.axes.length;
+    if (!moved) for (let i = 0; i < gp.axes.length; i++) if (Math.abs(gp.axes[i] - st.axes[i]) > 0.15) { moved = true; break; }
+    const btn = gp.buttons.map(b => Math.round((b.value || (b.pressed ? 1 : 0)) * 5)).join(); // includes analog triggers
+    if (!moved && st && btn !== st.btn) moved = true;
+    if (moved) { this.padStable = { axes: gp.axes.slice(), btn }; if (st) this.lastPadActive = performance.now(); }
     return r;
   }
   update(dt) {
