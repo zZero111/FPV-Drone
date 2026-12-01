@@ -217,7 +217,7 @@ export const DEFAULT_TUNE = {
   rates: { roll: [70, 670, 0.54], pitch: [70, 670, 0.54], yaw: [70, 540, 0.0] },
   pid: { p: 1, i: 1, d: 1, ff: 1 },
   angleMax: 55, airmode: true, idle: 0.055, gyroLpf: 150,
-  thrMidHover: true, thrExpo: 0.35,
+  thrMidHover: true, thrExpo: 0.35, easySteer: true, easyAngle: 30,
 };
 
 // ---------- the simulation ----------
@@ -270,7 +270,10 @@ export class Quad {
   // flight controller: returns 4 motor commands 0..1
   controller(dt) {
     const t = this.tune, inp = this.in || [0, 0, 0, 0], s = this.spec;
-    const [thrIn, rIn, pIn, yIn] = inp;
+    let [thrIn, rIn, pIn, yIn] = inp;
+    if (this.mode === 'easy' && t.easySteer !== false) { // car-like: right stick left/right turns, with a gentle bank
+      yIn = clamp(yIn + rIn * 0.9, -1, 1); rIn *= 0.3;
+    }
     // gyro (body rates) with noise + low pass
     const vib = (0.002 + 0.02 * (this.mw[0] + this.mw[1] + this.mw[2] + this.mw[3]) / (4 * s.cells * 4.2 * s.kvRad + 1)) ;
     const fc = t.gyroLpf || 150, alpha = 1 - Math.exp(-2 * Math.PI * fc * dt);
@@ -285,7 +288,7 @@ export class Quad {
     if (easy) des[1] *= 0.55;
     if (this.mode === 'angle' || this.mode === 'horizon' || easy) {
       // target attitude: tilt from sticks, keep heading. Compute error between body up and target up (in body frame)
-      const maxA = (easy ? Math.min(32, t.angleMax) : t.angleMax) * Math.PI / 180;
+      const maxA = (easy ? (t.easyAngle || 30) : t.angleMax) * Math.PI / 180;
       const fwd = qRot(this.q, 0, 0, -1, [0, 0, 0]);
       const hd = Math.atan2(fwd[0], -fwd[2]);
       // target up vector in world: pitch forward tilts up toward heading, roll right tilts up to the right

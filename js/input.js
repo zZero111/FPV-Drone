@@ -30,7 +30,7 @@ export class Input {
     this.pointers = new Map();
     this.showSticks = true; this.enabled = false;
     this.lastPadActive = 0; this.lastTouch = 0; this.lastKey = 0;
-    this.centerThr = false; // Easy mode: throttle stick springs to centre (= hold altitude)
+    this.centerThr = false; this.sens = 1; // Easy mode: throttle stick springs to centre (= hold altitude)
     this.bind();
   }
   setCenterThrottle(on) {
@@ -90,7 +90,7 @@ export class Input {
     addEventListener('blur', () => this.keys.clear());
   }
   moveStick(id, x, y) {
-    const p = this.pointers.get(id), g = this.stickGeom(), half = g.size / 2;
+    const p = this.pointers.get(id), g = this.stickGeom(), half = g.size / 2 / (this.sens || 1);
     const nx = Math.max(-1, Math.min(1, (x - p.ox) / half)), ny = Math.max(-1, Math.min(1, (p.oy - y) / half));
     if (p.side === 'L') { this.touch.yaw = nx; this.touch.thr = (ny + 1) / 2; }
     else { this.touch.roll = nx; this.touch.pitch = ny; }

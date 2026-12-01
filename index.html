@@ -85,6 +85,10 @@ body.flying #sticks, body.flying #fly, body.flying #osd, body.flying #static { d
 #osdWarn { left: 50%; top: 30%; transform: translateX(-50%); color: #ffdd57; font-size: 16px; white-space: nowrap; }
 #osdCross { left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid rgba(255,255,255,.7); border-radius: 50%; box-shadow: 0 0 2px #000; }
 #osd .armed { color: #ff5050; }
+#gateMark { width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 3px solid #40ffb0; transform: rotate(45deg); box-shadow: 0 0 6px rgba(0,0,0,.6); display: none; }
+#gateMark::after { content: attr(data-d); position: absolute; left: 50%; top: 100%; transform: rotate(-45deg) translate(-10%, 14px); color: #40ffb0; font-size: 13px; white-space: nowrap; }
+#gateArrow { color: #40ffb0; font-size: 30px; line-height: 1; display: none; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+#gateArrow::after { content: attr(data-d); position: absolute; left: 50%; top: 105%; transform: translateX(-50%); font-size: 12px; }
 .blink { animation: blink .6s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 #fly { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 0; right: 0; display: none; pointer-events: none; }
@@ -161,6 +165,8 @@ body.paused #pause { display: flex; }
     <div class="row"><label style="margin:0;color:var(--text)"><input id="thrMid" type="checkbox"> Mid-stick = hover throttle (throttle curve)</label></div>
     <div class="row"><span class="grow muted">Start in flight mode</span><select id="modeSel" style="width:auto"><option value="easy">Easy (self-level + height hold)</option><option value="angle">Angle (self-level)</option><option value="horizon">Horizon</option><option value="acro">Acro (rate, real FPV)</option></select></div>
     <button id="resetTune">Reset tune to defaults</button>
+    <h3>Easy mode</h3>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="easySteer" type="checkbox"> One-stick steering (right stick: up = forward, left/right = turn)</label></div>
     <h3>Environment</h3>
     <div id="envSettings"></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="gusts" type="checkbox"> Gusty wind</label></div>
@@ -168,6 +174,7 @@ body.paused #pause { display: flex; }
     <h3>Display &amp; sound</h3>
     <div class="row"><span class="grow muted">Graphics</span><select id="qualitySel" style="width:auto"><option value="high">High (shadows)</option><option value="low">Fast</option></select></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="soundChk" type="checkbox"> Motor sound</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="respawnChk" type="checkbox"> Auto-respawn after a crash</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="sticksChk" type="checkbox"> Show touch sticks</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="staticChk" type="checkbox"> Video static on crash</label></div>
   </section>
@@ -196,7 +203,7 @@ body.paused #pause { display: flex; }
 </div>
 
 <div id="osd">
-  <div id="osdBat"></div><div id="osdMode"></div><div id="osdTime"></div><div id="osdTel"></div><div id="osdWarn"></div><div id="osdCross"></div>
+  <div id="osdBat"></div><div id="osdMode"></div><div id="osdTime"></div><div id="osdTel"></div><div id="osdWarn"></div><div id="osdCross"></div><div id="gateMark"></div><div id="gateArrow">▲</div>
 </div>
 <div id="static"></div>
 <div id="fly">
@@ -211,7 +218,10 @@ body.paused #pause { display: flex; }
   <h2>Paused</h2>
   <div class="btns">
     <button id="resumeBtn" class="primary">Resume</button>
-    <label class="muted" style="margin-top:6px">Fly at</label>
+    <label class="muted" style="margin-top:6px">Race track</label>
+    <select id="trackSel"></select>
+    <div id="trackAbout" class="muted"></div>
+    <label class="muted" style="margin-top:6px">Teleport to</label>
     <select id="spotSel"></select>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>
@@ -220,12 +230,13 @@ body.paused #pause { display: flex; }
 <div id="help"><div class="card help">
   <h2>How to fly</h2>
   <ol>
-    <li>You start in <b>EASY</b> mode. Press <b>ARM</b>; the props spin at idle.</li>
-    <li><b>Left stick:</b> push up to climb, pull down to descend, let go to hold height. Left/right turns.</li>
-    <li><b>Right stick:</b> tilt to fly that way. Let go and the quad levels out and brakes to a stop. Sticks float: put your thumb down anywhere on that side.</li>
-    <li>Tap the mode button to step up: <b>ANGLE</b> (self-level, you control throttle) → <b>HORIZON</b> → <b>ACRO</b> (full manual, how real FPV pilots fly: the quad holds whatever angle you leave it at). In those modes mid-stick throttle is roughly hover.</li>
-    <li>Pause (☰) to fly a different spot: race field, bando, mountain, river bridge, forest, power lines.</li>
-    <li>Fly through the glowing gate on the race field to start a lap. Don't land in the water!</li>
+    <li>You start in <b>EASY</b> mode. Just push the <b>left stick up</b> to take off (no arming needed).</li>
+    <li><b>Left stick:</b> up = climb, down = descend, let go = hold height.</li>
+    <li><b>Right stick:</b> up = fly forward, left/right = turn. Let go and the quad stops by itself. Both sticks float: put your thumb down anywhere on that side.</li>
+    <li>Follow the <b style="color:#40ffb0">green diamond</b> (or the arrow at the edge of the screen) to the next gate. Fly through gate 1 to start the timer.</li>
+    <li>Crashed? You respawn automatically just before the last gate.</li>
+    <li>Pause (☰) to pick one of 6 race tracks (start with <b>Beginner Loop</b>) or free flight. Tune → Easy mode speed changes how fast Easy mode flies.</li>
+    <li>Ready for more? Tap the mode button: <b>ANGLE</b> → <b>HORIZON</b> → <b>ACRO</b> (full manual, how real FPV pilots fly).</li>
   </ol>
   <div class="btns"><button id="helpClose" class="primary">Got it</button></div>
 </div></div>
