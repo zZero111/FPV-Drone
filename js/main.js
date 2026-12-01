@@ -1,0 +1,520 @@
+import * as THREE from '../lib/three.module.min.js';
+import { PART_LISTS, PRESETS, DEFAULT_COLORS, defaultBuild } from './parts.js';
+import { deriveSpec, Quad, PHYS_HZ, DEFAULT_TUNE, actualRate, qRot } from './sim.js';
+import { buildDroneModel } from './model.js';
+import { buildWorld } from './world.js';
+import { Input, DEFAULT_PAD, PAD_PRESETS } from './input.js';
+import { DroneAudio } from './audio.js';
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const clone = o => JSON.parse(JSON.stringify(o));
+const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0')}`; };
+
+// ---------------- persistent state ----------------
+const SAVE_KEY = 'fpvforge.v1';
+const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'realistic', sticks: true, mode: 'acro', view: 'fpv', staticFx: true };
+let state = { build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
+try {
+  const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+  if (s) {
+    state = Object.assign(state, s);
+    state.settings = Object.assign(clone(DEFAULT_SETTINGS), s.settings || {});
+    state.tune = Object.assign(clone(DEFAULT_TUNE), s.tune || {});
+    state.pad = Object.assign(clone(DEFAULT_PAD), s.pad || {});
+    state.build.colors = Object.assign(clone(DEFAULT_COLORS), state.build.colors || {});
+  }
+} catch (e) { /* ignore corrupt save */ }
+const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { } };
+
+// ---------------- renderer + scenes ----------------
+const canvas = $('#gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 4000);
+let world = null; // built lazily on first flight
+const show = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(32, 1, 0.005, 50), yaw: 0.6, pitch: 0.42, zoom: 1, drag: null, model: null };
+{
+  const s = show.scene;
+  s.background = new THREE.Color('#12151b');
+  s.add(new THREE.HemisphereLight('#cfe3ff', '#20242c', 1.2));
+  const key = new THREE.DirectionalLight('#ffffff', 2.4); key.position.set(2, 4, 3); s.add(key);
+  const rim = new THREE.DirectionalLight('#7fb2ff', 1.4); rim.position.set(-3, 2, -3); s.add(rim);
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.02, 64), new THREE.MeshStandardMaterial({ color: '#1c2129', roughness: 0.9 }));
+  floor.position.y = -0.01; s.add(floor); show.floor = floor;
+  const grid = new THREE.GridHelper(2, 20, '#2c3440', '#232a33'); grid.position.y = 0.001; s.add(grid); show.grid = grid;
+}
+
+function applyQuality() {
+  const q = state.settings.quality;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q === 'high' ? 2 : 1.25));
+  renderer.shadowMap.enabled = q === 'high';
+}
+applyQuality();
+
+// ---------------- app state ----------------
+let mode = 'garage'; // 'garage' | 'fly'
+let spec = deriveSpec(state.build);
+let quad = null, flyModel = null, blob = null, portal = null;
+const input = new Input($('#sticks'));
+input.setPadConfig(state.pad);
+const audio = new DroneAudio();
+let lap = { next: 0, running: false, start: 0, last: null, count: 0 };
+let staticT = 0, paused = false, toastT = 0, gust = [0, 0, 0], prevPadArm = null, prevPadMode = null;
+
+function toast(msg, ms = 1800) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); toastT = performance.now() + ms; }
+
+// ---------------- garage UI ----------------
+function partSpecLine(kind, p) {
+  switch (kind) {
+    case 'frame': return `${p.wheelbase}mm wheelbase · fits ≤${p.maxProp}" props · ${p.mass}g${p.ducted ? ' · ducted' : ''}`;
+    case 'motor': return `${p.kv}KV · ${p.mass}g · ${p.maxA}A rated`;
+    case 'prop': return `${p.dia}" × ${p.pitch}" pitch · ${p.blades} blades · ${p.mass}g each`;
+    case 'esc': return `${p.maxA}A per motor · ${p.mass}g`;
+    case 'battery': return `${p.cells}S (${(p.cells * 3.7).toFixed(1)}V nominal) · ${p.cap}mAh · ${p.C}C`;
+    case 'camera': return `${p.mass}g`;
+  }
+  return '';
+}
+const PART_LABEL = { frame: 'Frame', motor: 'Motors', prop: 'Propellers', esc: 'ESC / Flight controller', battery: 'Battery', camera: 'Camera & video' };
+function buildPartUI() {
+  const box = $('#parts'); box.innerHTML = '';
+  for (const kind of Object.keys(PART_LISTS)) {
+    const row = document.createElement('div'); row.className = 'part';
+    const opts = Object.entries(PART_LISTS[kind]).map(([id, p]) => `<option value="${id}">${p.name}</option>`).join('');
+    row.innerHTML = `<label>${PART_LABEL[kind]}</label><select data-kind="${kind}">${opts}</select><div class="specline"></div>`;
+    box.appendChild(row);
+    const sel = row.querySelector('select');
+    sel.value = state.build[kind];
+    sel.addEventListener('change', () => { state.build[kind] = sel.value; onBuildChanged(); });
+  }
+}
+function syncBuildUI() {
+  for (const sel of $$('#parts select')) {
+    const k = sel.dataset.kind; sel.value = state.build[k];
+    sel.parentElement.querySelector('.specline').textContent = partSpecLine(k, PART_LISTS[k][state.build[k]]);
+  }
+  for (const inp of $$('#colors input')) inp.value = state.build.colors[inp.dataset.c] || DEFAULT_COLORS[inp.dataset.c];
+  $('#camTilt').value = state.build.camTilt; $('#camTiltV').textContent = state.build.camTilt + '°';
+  $('#propsOut').checked = !!state.build.propsOut;
+  $('#buildName').value = state.build.name || '';
+}
+function renderStats() {
+  const st = spec.stats;
+  const cell = (k, v, sub = '', cls = '') => `<div class="stat ${cls}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  const twrCls = st.twr < 1.05 ? 'bad' : st.twr < 2 ? 'warn' : 'good';
+  $('#stats').innerHTML =
+    cell('All-up weight', `${st.massG.toFixed(0)} g`, `${(spec.mass * 9.81).toFixed(1)} N`) +
+    cell('Max thrust', `${(st.maxThrustG / 1000).toFixed(2)} kg`, `${(st.maxThrustG / 4).toFixed(0)} g / motor`) +
+    cell('Thrust : weight', `${st.twr.toFixed(1)} : 1`, '', twrCls) +
+    cell('Hover throttle', `${(st.hoverDuty * 100).toFixed(0)} %`, `${st.hoverAmps.toFixed(1)} A at hover`) +
+    cell('Flight time', `${st.flightMin.toFixed(1)} min`, 'mixed flying, 80% discharge') +
+    cell('Top speed', `${(st.vmax * 3.6).toFixed(0)} km/h`, `${(st.vmax * 2.237).toFixed(0)} mph`) +
+    cell('Peak current', `${st.peakAmps.toFixed(0)} A`, `${st.maxMotorA.toFixed(0)} A / motor`) +
+    cell('Best lap', fmtTime(state.best[bestKey()]), 'on this build');
+  const w = $('#warnings');
+  w.innerHTML = st.errors.map(e => `<div class="err">⛔ ${e}</div>`).join('') + st.warnings.map(e => `<div class="wrn">⚠️ ${e}</div>`).join('') +
+    (st.errors.length + st.warnings.length === 0 ? '<div class="ok">✅ Balanced build. Ready to fly.</div>' : '');
+  $('#flyBtn').classList.toggle('disabled', st.errors.length > 0);
+}
+const bestKey = () => [state.build.frame, state.build.motor, state.build.prop, state.build.battery, state.build.esc, state.build.camera].join('|');
+function onBuildChanged() {
+  spec = deriveSpec(state.build);
+  syncBuildUI(); renderStats(); rebuildShowModel(); save();
+}
+function rebuildShowModel() {
+  if (show.model) { show.scene.remove(show.model.group); show.model.dispose(); }
+  show.model = buildDroneModel(spec, state.build.colors);
+  const lift = -Math.min(...spec.contacts.map(c => c[1]));
+  show.model.group.position.y = lift;
+  show.scene.add(show.model.group);
+  const s = spec.wheelbase / 2 + spec.R + 0.02;
+  show.floor.scale.set(s * 1.3, 1, s * 1.3); show.grid.scale.setScalar(s * 1.3);
+}
+function renderSaved() {
+  const box = $('#savedList');
+  box.innerHTML = state.saved.length ? '' : '<div class="muted">No saved builds yet.</div>';
+  state.saved.forEach((b, i) => {
+    const d = document.createElement('div'); d.className = 'saved';
+    d.innerHTML = `<span>${b.name || 'Build ' + (i + 1)}</span><button data-a="load">Load</button><button data-a="del" class="ghost">✕</button>`;
+    d.querySelector('[data-a=load]').onclick = () => { state.build = clone(b); onBuildChanged(); toast('Loaded ' + (b.name || 'build')); };
+    d.querySelector('[data-a=del]').onclick = () => { state.saved.splice(i, 1); save(); renderSaved(); };
+    box.appendChild(d);
+  });
+}
+function initGarage() {
+  buildPartUI();
+  const pre = $('#presetSel');
+  pre.innerHTML = '<option value="">Load a preset build…</option>' + PRESETS.map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
+  pre.onchange = () => { if (pre.value === '') return; state.build = clone(PRESETS[+pre.value]); pre.value = ''; onBuildChanged(); toast('Preset loaded'); };
+  for (const inp of $$('#colors input')) inp.addEventListener('input', () => { state.build.colors[inp.dataset.c] = inp.value; rebuildShowModel(); save(); });
+  $('#camTilt').addEventListener('input', e => { state.build.camTilt = +e.target.value; $('#camTiltV').textContent = e.target.value + '°'; spec = deriveSpec(state.build); rebuildShowModel(); save(); });
+  $('#propsOut').addEventListener('change', e => { state.build.propsOut = e.target.checked; onBuildChanged(); });
+  $('#buildName').addEventListener('input', e => { state.build.name = e.target.value; save(); });
+  $('#saveBuild').onclick = () => {
+    const name = (state.build.name || '').trim() || 'My build';
+    state.build.name = name;
+    const i = state.saved.findIndex(b => b.name === name);
+    if (i >= 0) state.saved[i] = clone(state.build); else state.saved.push(clone(state.build));
+    save(); renderSaved(); toast('Saved "' + name + '"');
+  };
+  for (const t of $$('.tabs button')) t.onclick = () => {
+    $$('.tabs button').forEach(b => b.classList.toggle('on', b === t));
+    $$('.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + t.dataset.tab));
+    if (t.dataset.tab === 'tune') drawRates();
+  };
+  $('#flyBtn').onclick = startFlying;
+  initTune(); initControls();
+  syncBuildUI(); renderStats(); renderSaved(); rebuildShowModel();
+  // orbit drag on the preview
+  canvas.addEventListener('pointerdown', e => { if (mode !== 'garage') return; show.drag = [e.clientX, e.clientY, show.yaw, show.pitch]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => { if (!show.drag) return; show.yaw = show.drag[2] - (e.clientX - show.drag[0]) * 0.01; show.pitch = Math.max(-0.2, Math.min(1.4, show.drag[3] + (e.clientY - show.drag[1]) * 0.01)); });
+  canvas.addEventListener('pointerup', () => { show.drag = null; });
+  canvas.addEventListener('wheel', e => { if (mode === 'garage') { show.zoom = Math.max(0.5, Math.min(2.5, show.zoom * (1 + e.deltaY * 0.001))); e.preventDefault(); } }, { passive: false });
+}
+
+// ---------------- tune tab ----------------
+function slider(parent, label, min, max, step, get, set, fmt = v => v) {
+  const d = document.createElement('div'); d.className = 'slider';
+  d.innerHTML = `<label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}"><span></span>`;
+  const inp = d.querySelector('input'), out = d.querySelector('span');
+  inp.value = get(); out.textContent = fmt(get());
+  inp.addEventListener('input', () => { set(+inp.value); out.textContent = fmt(+inp.value); save(); });
+  parent.appendChild(d); return inp;
+}
+function initTune() {
+  const r = $('#rates'); r.innerHTML = '';
+  for (const ax of ['roll', 'pitch', 'yaw']) {
+    const h = document.createElement('h4'); h.textContent = ax[0].toUpperCase() + ax.slice(1); r.appendChild(h);
+    slider(r, 'Center sensitivity', 10, 400, 5, () => state.tune.rates[ax][0], v => { state.tune.rates[ax][0] = v; drawRates(); }, v => v + '°/s');
+    slider(r, 'Max rate', 100, 1800, 10, () => state.tune.rates[ax][1], v => { state.tune.rates[ax][1] = v; drawRates(); }, v => v + '°/s');
+    slider(r, 'Expo', 0, 1, 0.01, () => state.tune.rates[ax][2], v => { state.tune.rates[ax][2] = v; drawRates(); }, v => (+v).toFixed(2));
+  }
+  const p = $('#pids'); p.innerHTML = '';
+  const pct = v => Math.round(v * 100) + '%';
+  slider(p, 'P gain', 0.2, 2.5, 0.05, () => state.tune.pid.p, v => state.tune.pid.p = v, pct);
+  slider(p, 'I gain', 0, 3, 0.05, () => state.tune.pid.i, v => state.tune.pid.i = v, pct);
+  slider(p, 'D gain', 0, 3, 0.05, () => state.tune.pid.d, v => state.tune.pid.d = v, pct);
+  slider(p, 'Feedforward', 0, 2, 0.05, () => state.tune.pid.ff, v => state.tune.pid.ff = v, pct);
+  slider(p, 'Gyro filter', 40, 400, 5, () => state.tune.gyroLpf, v => state.tune.gyroLpf = v, v => v + ' Hz');
+  slider(p, 'Motor idle', 0.02, 0.12, 0.005, () => state.tune.idle, v => state.tune.idle = v, v => (v * 100).toFixed(1) + '%');
+  slider(p, 'Angle mode limit', 20, 80, 1, () => state.tune.angleMax, v => state.tune.angleMax = v, v => v + '°');
+  const am = $('#airmode'); am.checked = state.tune.airmode; am.onchange = () => { state.tune.airmode = am.checked; save(); };
+  $('#resetTune').onclick = () => { state.tune = clone(DEFAULT_TUNE); initTune(); drawRates(); save(); toast('Tune reset to defaults'); };
+  const e = $('#envSettings'); e.innerHTML = '';
+  slider(e, 'Wind', 0, 12, 0.5, () => state.settings.wind, v => state.settings.wind = v, v => v + ' m/s');
+  slider(e, 'Camera FOV', 70, 150, 1, () => state.settings.fov, v => state.settings.fov = v, v => v + '°');
+  const S = state.settings;
+  const bindSel = (id, key, after) => { const el = $(id); el.value = String(S[key]); el.onchange = () => { S[key] = el.type === 'checkbox' ? el.checked : el.value; save(); after && after(); }; if (el.type === 'checkbox') el.checked = !!S[key]; };
+  bindSel('#gusts', 'gusts'); bindSel('#crashSel', 'crash'); bindSel('#qualitySel', 'quality', () => { applyQuality(); if (world) toast('Graphics change applies fully after reload'); });
+  bindSel('#soundChk', 'sound', () => audio.on = S.sound); bindSel('#sticksChk', 'sticks'); bindSel('#staticChk', 'staticFx'); bindSel('#modeSel', 'mode');
+  audio.on = S.sound;
+}
+function drawRates() {
+  const c = $('#rateCurve'); if (!c) return;
+  const dpr = devicePixelRatio || 1, w = c.clientWidth || 300, h = c.clientHeight || 140;
+  c.width = w * dpr; c.height = h * dpr; const x = c.getContext('2d'); x.scale(dpr, dpr);
+  x.clearRect(0, 0, w, h);
+  const maxR = Math.max(...['roll', 'pitch', 'yaw'].map(a => state.tune.rates[a][1]), 200) * 1.08;
+  x.strokeStyle = '#2a313c'; x.lineWidth = 1;
+  for (let r = 0; r <= maxR; r += 200) { const y = h - 18 - (r / maxR) * (h - 28); x.beginPath(); x.moveTo(30, y); x.lineTo(w - 4, y); x.stroke(); x.fillStyle = '#6b7685'; x.font = '10px system-ui'; x.fillText(r, 2, y + 3); }
+  const cols = { roll: '#ff8a1f', pitch: '#2fd0ff', yaw: '#b98cff' };
+  for (const ax of ['roll', 'pitch', 'yaw']) {
+    x.strokeStyle = cols[ax]; x.lineWidth = 2; x.beginPath();
+    for (let i = 0; i <= 60; i++) { const s = i / 60, r = actualRate(s, ...state.tune.rates[ax]) * 180 / Math.PI; const px = 30 + s * (w - 36), py = h - 18 - (r / maxR) * (h - 28); i ? x.lineTo(px, py) : x.moveTo(px, py); }
+    x.stroke(); x.fillStyle = cols[ax]; x.fillText(`${ax} ${state.tune.rates[ax][1]}°/s`, w - 92, 14 + ['roll', 'pitch', 'yaw'].indexOf(ax) * 13);
+  }
+  x.fillStyle = '#6b7685'; x.fillText('stick deflection →', 34, h - 4);
+}
+
+// ---------------- controls tab ----------------
+let calibrating = null;
+function initControls() {
+  const P = state.pad;
+  const chSel = (id, ch) => {
+    const el = $(id); el.innerHTML = [...Array(8)].map((_, i) => `<option value="${i}">Axis ${i}</option>`).join('');
+    el.value = P[ch].axis; el.onchange = () => { P[ch].axis = +el.value; input.setPadConfig(P); save(); };
+    const inv = $(id + 'Inv'); inv.checked = P[ch].inv; inv.onchange = () => { P[ch].inv = inv.checked; input.setPadConfig(P); save(); };
+  };
+  chSel('#mapThr', 'thr'); chSel('#mapYaw', 'yaw'); chSel('#mapPitch', 'pitch'); chSel('#mapRoll', 'roll');
+  const swSel = (id, key) => {
+    const el = $(id);
+    el.innerHTML = [...Array(16)].map((_, i) => `<option value="button:${i}">Button ${i}</option>`).join('') + [...Array(8)].map((_, i) => `<option value="axis:${i}">Switch on axis ${i}</option>`).join('');
+    el.value = `${P[key].kind}:${P[key].index}`;
+    el.onchange = () => { const [k, i] = el.value.split(':'); P[key] = { kind: k, index: +i, thresh: k === 'axis' ? 0.5 : 0.5 }; input.setPadConfig(P); save(); };
+  };
+  swSel('#mapArm', 'arm'); swSel('#mapMode', 'mode'); swSel('#mapReset', 'reset'); swSel('#mapView', 'view');
+  $('#padPreset').value = P.preset || 'gamepad';
+  $('#padPreset').onchange = e => { Object.assign(P, clone(PAD_PRESETS[e.target.value]), { preset: e.target.value }); input.setPadConfig(P); save(); initControls(); };
+  $('#calBtn').onclick = () => {
+    if (!calibrating) { calibrating = {}; $('#calBtn').textContent = 'Finish calibration'; toast('Move every stick and switch to its limits, then press Finish'); }
+    else { P.cal = calibrating; calibrating = null; input.setPadConfig(P); save(); $('#calBtn').textContent = 'Calibrate sticks'; toast('Calibration saved'); }
+  };
+  $('#calClear').onclick = () => { P.cal = {}; input.setPadConfig(P); save(); toast('Calibration cleared'); };
+}
+function updateControlsTab() {
+  const gp = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(p => p && p.connected);
+  $('#padStatus').textContent = gp ? `Connected: ${gp.id}` : 'No controller detected. Plug in a gamepad or your radio (USB joystick mode) and press any button.';
+  const box = $('#axes');
+  if (!gp) { box.innerHTML = ''; return; }
+  if (box.children.length !== gp.axes.length) box.innerHTML = gp.axes.map((_, i) => `<div class="axis"><span>Axis ${i}</span><div class="bar"><i></i></div><b></b></div>`).join('');
+  gp.axes.forEach((v, i) => {
+    const el = box.children[i]; el.querySelector('i').style.width = ((v + 1) * 50) + '%'; el.querySelector('b').textContent = v.toFixed(2);
+    if (calibrating) { const c = calibrating[i] || [v, v]; calibrating[i] = [Math.min(c[0], v), Math.max(c[1], v)]; }
+  });
+  input.update(0);
+  const o = input.out;
+  $('#chanOut').textContent = `Throttle ${(o.thr * 100).toFixed(0)}%  Yaw ${o.yaw.toFixed(2)}  Pitch ${o.pitch.toFixed(2)}  Roll ${o.roll.toFixed(2)}  Arm ${o.armSw ? 'ON' : 'off'}`;
+}
+
+// ---------------- flying ----------------
+function ensureWorld() {
+  if (world) return;
+  world = buildWorld(state.settings.quality);
+  for (const g of world.gates) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
+    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...g.right), new THREE.Vector3(...g.up), new THREE.Vector3(-g.fwd[0], -g.fwd[1], -g.fwd[2]));
+    m.quaternion.setFromRotationMatrix(basis); m.position.set(...g.c); m.visible = false;
+    world.scene.add(m); g.portal = m;
+  }
+  const bt = new THREE.CanvasTexture((() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return c; })());
+  blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2; world.scene.add(blob);
+}
+function startFlying() {
+  if (spec.stats.errors.length) { toast(spec.stats.errors[0], 3000); return; }
+  ensureWorld();
+  spec = deriveSpec(state.build);
+  quad = new Quad(spec, state.tune);
+  quad.mode = state.settings.mode;
+  if (flyModel) { world.scene.remove(flyModel.group); flyModel.dispose(); }
+  flyModel = buildDroneModel(spec, state.build.colors);
+  world.scene.add(flyModel.group);
+  blob.visible = state.settings.quality !== 'high';
+  resetQuad();
+  mode = 'fly'; paused = false;
+  document.body.classList.add('flying'); document.body.classList.remove('paused');
+  input.enabled = true; input.showSticks = state.settings.sticks;
+  audio.start(); audio.on = state.settings.sound;
+  try { if (matchMedia('(pointer: coarse)').matches && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { })).catch(() => { }); } catch (e) { }
+  if (!state.seenHelp) { $('#help').classList.add('on'); state.seenHelp = true; save(); }
+  resize();
+}
+function resetQuad() {
+  quad.reset(world.spawn.pos, world.spawn.yaw);
+  quad.mode = quad.mode || state.settings.mode;
+  lap = { next: 0, running: false, start: 0, last: null, count: 0 };
+  chase.init = false;
+  updateGatePortals();
+}
+function backToGarage() {
+  mode = 'garage'; input.enabled = false;
+  document.body.classList.remove('flying', 'paused');
+  audio.update([0, 0, 0, 0], 3, 1, 0, false);
+  try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { }
+  renderStats(); resize();
+}
+function togglePause(on) { paused = on ?? !paused; document.body.classList.toggle('paused', paused); }
+function updateGatePortals() { world.gates.forEach((g, i) => { const nx = i === lap.next; g.portal.visible = nx; g.mat.emissive.set(nx ? '#553300' : '#000000'); }); }
+
+function doArm(on) {
+  const msg = quad.arm(on);
+  if (msg === 'THROTTLE') toast('Lower the throttle fully to arm');
+  else if (msg) toast(msg);
+}
+function handleActions() {
+  for (const a of input.takeActions()) {
+    if (a === 'arm') doArm(!quad.armed);
+    if (a === 'reset') resetQuad();
+    if (a === 'view') cycleView();
+    if (a === 'mode') cycleMode();
+    if (a === 'menu') togglePause();
+  }
+  // switch-style arm / mode from a controller
+  const o = input.out;
+  if (o.source === 'pad' || o.armSw !== undefined) {
+    const P = state.pad;
+    if (o.armSw !== undefined && o.armSw !== prevPadArm) {
+      if (prevPadArm !== null) { if (P.arm.kind === 'axis') doArm(o.armSw); else if (o.armSw) doArm(!quad.armed); }
+      prevPadArm = o.armSw;
+    }
+    if (o.modeSw !== undefined && o.modeSw !== prevPadMode) {
+      if (prevPadMode !== null) { if (P.mode.kind === 'axis') { quad.mode = o.modeSw ? 'angle' : 'acro'; toast(quad.mode.toUpperCase()); } else if (o.modeSw) cycleMode(); }
+      prevPadMode = o.modeSw;
+    }
+  }
+}
+function cycleView() { const v = ['fpv', 'chase', 'los']; state.settings.view = v[(v.indexOf(state.settings.view) + 1) % 3]; save(); toast({ fpv: 'FPV camera', chase: 'Chase camera', los: 'Line of sight' }[state.settings.view], 900); }
+function cycleMode() { const m = ['acro', 'angle', 'horizon']; quad.mode = m[(m.indexOf(quad.mode) + 1) % 3]; state.settings.mode = quad.mode; save(); toast(quad.mode.toUpperCase() + ' mode', 900); }
+
+function checkGates(prev, cur) {
+  const g = world.gates[lap.next]; if (!g) return;
+  const d0 = (prev[0] - g.c[0]) * g.fwd[0] + (prev[1] - g.c[1]) * g.fwd[1] + (prev[2] - g.c[2]) * g.fwd[2];
+  const d1 = (cur[0] - g.c[0]) * g.fwd[0] + (cur[1] - g.c[1]) * g.fwd[1] + (cur[2] - g.c[2]) * g.fwd[2];
+  if (!(d0 < 0 && d1 >= 0)) return;
+  const t = d0 / (d0 - d1), p = [prev[0] + (cur[0] - prev[0]) * t - g.c[0], prev[1] + (cur[1] - prev[1]) * t - g.c[1], prev[2] + (cur[2] - prev[2]) * t - g.c[2]];
+  const lr = p[0] * g.right[0] + p[1] * g.right[1] + p[2] * g.right[2], lu = p[0] * g.up[0] + p[1] * g.up[1] + p[2] * g.up[2];
+  if (Math.abs(lr) > g.w / 2 || Math.abs(lu) > g.h / 2) return;
+  const now = quad.time;
+  if (lap.next === 0) {
+    if (lap.running) {
+      const lt = now - lap.start; lap.last = lt; lap.count++;
+      const k = bestKey();
+      if (!state.best[k] || lt < state.best[k]) { state.best[k] = lt; save(); toast(`NEW BEST LAP ${fmtTime(lt)}`, 2500); } else toast(`Lap ${fmtTime(lt)}`, 2000);
+    } else toast('Lap started', 900);
+    lap.running = true; lap.start = now;
+  }
+  lap.next = (lap.next + 1) % world.gates.length;
+  updateGatePortals();
+}
+
+const chase = { pos: new THREE.Vector3(), init: false };
+const tmpQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion(), v3 = new THREE.Vector3(), v3b = new THREE.Vector3();
+let physAcc = 0, osdT = 0;
+function flyFrame(dt) {
+  input.update(dt);
+  handleActions();
+  const o = input.out;
+  quad.setInputs(o.thr, o.roll, o.pitch, o.yaw);
+  if (!paused) {
+    // wind: steady breeze + Ornstein-Uhlenbeck gusts
+    const S = state.settings, wdir = 0.7;
+    quad.wind = [Math.cos(wdir) * S.wind, 0, Math.sin(wdir) * S.wind];
+    const gs = S.gusts ? S.wind * 0.45 + 0.2 : 0;
+    for (let i = 0; i < 3; i++) gust[i] += (-gust[i] * 0.6 * dt) + gs * (Math.random() - 0.5) * Math.sqrt(dt) * 2.2 * (i === 1 ? 0.4 : 1);
+    quad.gust = gust;
+    const prev = quad.p.slice();
+    const speed = Math.hypot(...quad.v);
+    world.updateNearby(quad.p, spec.radius + speed * dt + 1);
+    physAcc += dt;
+    const h = 1 / PHYS_HZ; let n = 0;
+    quad.spec.durability = spec.parts.frame.durability * ({ realistic: 1, tough: 2.2, off: 1000 }[S.crash] || 1);
+    while (physAcc >= h && n < 60) { quad.step(h, world); physAcc -= h; n++; }
+    if (n >= 60) physAcc = 0;
+    checkGates(prev, quad.p);
+    if (quad.lastImpact > 1.5) { audio.thud(quad.lastImpact); if (quad.crashed && quad.lastImpact > 4) staticT = 0.7; quad.lastImpact = 0; }
+    if (quad.crashed && !quad._crashShown) { quad._crashShown = true; staticT = Math.max(staticT, 0.6); toast(quad.crashMsg + ' · press RESET', 2500); }
+    if (quad.failMsg && !quad._failShown) { quad._failShown = true; toast(quad.failMsg + ' (ESC overloaded)', 3000); }
+  }
+  // drone model
+  const q = quad.q;
+  flyModel.group.position.set(quad.p[0], quad.p[1], quad.p[2]);
+  flyModel.group.quaternion.set(q[1], q[2], q[3], q[0]);
+  flyModel.update(quad.mw, dt);
+  // camera
+  const view = state.settings.view;
+  const aspect = camera.aspect;
+  flyModel.group.visible = view !== 'fpv';
+  if (view === 'fpv') {
+    const cp = qRot(q, spec.cam.pos[0], spec.cam.pos[1], spec.cam.pos[2], [0, 0, 0]);
+    camera.position.set(quad.p[0] + cp[0], quad.p[1] + cp[1], quad.p[2] + cp[2]);
+    tmpQ.set(q[1], q[2], q[3], q[0]); tiltQ.setFromAxisAngle(v3.set(1, 0, 0), spec.cam.tilt);
+    camera.quaternion.copy(tmpQ).multiply(tiltQ);
+    const hf = state.settings.fov * Math.PI / 180;
+    camera.fov = Math.min(150, 2 * Math.atan(Math.tan(hf / 2) / aspect) * 180 / Math.PI);
+    camera.near = 0.01;
+  } else if (view === 'chase') {
+    const fw = qRot(q, 0, 0, -1, [0, 0, 0]); let fx = fw[0], fz = fw[2]; const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
+    const dist = 0.35 + spec.wheelbase * 3.2, up = 0.18 + spec.wheelbase;
+    v3.set(quad.p[0] - fx * dist, quad.p[1] + up, quad.p[2] - fz * dist);
+    if (!chase.init) { chase.pos.copy(v3); chase.init = true; }
+    chase.pos.lerp(v3, 1 - Math.exp(-dt * 6));
+    if (chase.pos.y < 0.15) chase.pos.y = 0.15;
+    camera.position.copy(chase.pos); camera.lookAt(quad.p[0], quad.p[1] + spec.wheelbase * 0.3, quad.p[2]);
+    camera.fov = 70; camera.near = 0.02;
+  } else {
+    camera.position.set(...world.pilot);
+    camera.lookAt(quad.p[0], quad.p[1], quad.p[2]);
+    const d = camera.position.distanceTo(v3b.set(...quad.p));
+    camera.fov = Math.max(8, Math.min(65, 2 * Math.atan((0.9 + spec.wheelbase * 6) / Math.max(1, d)) * 180 / Math.PI * 3.2));
+    camera.near = 0.05;
+  }
+  camera.updateProjectionMatrix();
+  // shadows follow the quad
+  world.sun.position.set(quad.p[0] + 60, 120, quad.p[2] + 40); world.sun.target.position.set(quad.p[0], 0, quad.p[2]);
+  if (blob.visible) { const hgt = Math.max(0, quad.p[1]); const s = (spec.wheelbase + spec.R * 2) * (1.1 + hgt * 0.1); blob.scale.set(s, s, 1); blob.position.set(quad.p[0], 0.02, quad.p[2]); blob.material.opacity = Math.max(0, 1 - hgt / 12); }
+  // audio
+  audio.update(quad.mw, spec.parts.prop.blades, spec.cells * 4.2 * spec.kvRad * 0.8, Math.hypot(...quad.v), mode === 'fly' && !paused);
+  // OSD (throttled)
+  osdT -= dt; if (osdT <= 0) { osdT = 0.08; updateOSD(o); }
+  staticT = Math.max(0, staticT - dt);
+  $('#static').style.opacity = state.settings.staticFx && view === 'fpv' ? Math.min(1, staticT * 2) : 0;
+  input.showSticks = state.settings.sticks; input.draw();
+  renderer.render(world.scene, camera);
+}
+function updateOSD(o) {
+  const s = spec, cellV = quad.vbatt / s.cells;
+  const spd = Math.hypot(...quad.v) * 3.6;
+  const amps = quad.Ibatt;
+  $('#osdBat').innerHTML = `<b class="${cellV < 3.3 ? 'blink' : ''}">${quad.vbatt.toFixed(1)}V</b> ${cellV.toFixed(2)}v/cell<br>${amps.toFixed(1)}A · ${quad.mAh.toFixed(0)}mAh`;
+  $('#osdMode').innerHTML = `${quad.armed ? '<b class="armed">ARMED</b>' : '<b>DISARMED</b>'} · ${quad.mode.toUpperCase()}`;
+  const t = quad.flightTime, m = Math.floor(t / 60);
+  const lapTxt = lap.running ? `LAP ${fmtTime(quad.time - lap.start)}` : 'LAP --';
+  $('#osdTime').innerHTML = `⏱ ${m}:${String(Math.floor(t % 60)).padStart(2, '0')}<br>${lapTxt}<br>GATE ${lap.next + 1}/${world.gates.length}<br>BEST ${fmtTime(state.best[bestKey()])}`;
+  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>ALT ${quad.p[1].toFixed(1)} m<br>THR ${(o.thr * 100).toFixed(0)}%`;
+  const warn = [];
+  if (quad.crashed) warn.push(quad.crashMsg);
+  if (quad.dead.some(d => d)) warn.push('MOTOR FAILURE');
+  else if (quad.escHeat.some(h => h > 0.4)) warn.push('ESC HOT');
+  if (cellV < 3.3 && quad.armed) warn.push('LOW BATTERY');
+  if (quad.soc < 0.12) warn.push('LAND NOW');
+  if (quad.vrs > 0.3) warn.push('PROPWASH');
+  if (!quad.armed && !quad.crashed && o.thr > 0.06) warn.push('THROTTLE UP — lower to arm');
+  $('#osdWarn').textContent = warn.join('  ·  ');
+  $('#armBtn').textContent = quad.armed ? 'DISARM' : 'ARM';
+  $('#armBtn').classList.toggle('armed', quad.armed);
+  $('#modeBtn').textContent = quad.mode.toUpperCase();
+  $('#viewBtn').textContent = { fpv: 'FPV', chase: 'CHASE', los: 'LOS' }[state.settings.view];
+}
+
+// ---------------- garage render ----------------
+function garageFrame(dt) {
+  if (!show.drag) show.yaw += dt * 0.25;
+  const r = ((spec.wheelbase / 2 + spec.R) * 4.2 * show.zoom + 0.05) * (innerHeight > innerWidth ? 1.9 : 1);
+  const c = show.cam;
+  c.position.set(Math.sin(show.yaw) * Math.cos(show.pitch) * r, Math.sin(show.pitch) * r + 0.02, Math.cos(show.yaw) * Math.cos(show.pitch) * r);
+  c.lookAt(0, spec.wheelbase * 0.08, 0);
+  if (show.model) show.model.update([0, 0, 0, 0].map(() => 30), dt);
+  if ($('#tab-controls').classList.contains('on')) updateControlsTab();
+  renderer.render(show.scene, c);
+}
+
+// ---------------- loop + resize ----------------
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  show.cam.aspect = w / h;
+  // keep the preview drone centred in the area not covered by the garage panel
+  const panel = $('#garage');
+  const landscape = w > h * 1.05 && w > 700;
+  if (landscape) show.cam.setViewOffset(w, h, panel.offsetWidth / 2, 0, w, h);
+  else show.cam.setViewOffset(w, h, 0, (h - $('#header').offsetHeight) * 0.0 + Math.min(panel.offsetHeight, h * 0.6) / 2 - $('#header').offsetHeight / 2, w, h);
+  show.cam.updateProjectionMatrix();
+  $('#rotateHint').classList.toggle('on', mode === 'fly' && h > w && matchMedia('(pointer: coarse)').matches);
+}
+addEventListener('resize', resize);
+let last = performance.now();
+function loop(t) {
+  const dt = Math.min(0.05, Math.max(0, (t - last) / 1000)); last = t;
+  if (mode === 'fly') flyFrame(dt); else garageFrame(dt);
+  if (toastT && performance.now() > toastT) { $('#toast').classList.remove('on'); toastT = 0; }
+  requestAnimationFrame(loop);
+}
+
+// fly-mode buttons
+$('#armBtn').onclick = () => doArm(!quad.armed);
+$('#modeBtn').onclick = cycleMode;
+$('#viewBtn').onclick = cycleView;
+$('#resetBtn').onclick = resetQuad;
+$('#menuBtn').onclick = () => togglePause(true);
+$('#resumeBtn').onclick = () => togglePause(false);
+$('#garageBtn').onclick = backToGarage;
+$('#helpBtn').onclick = () => $('#help').classList.add('on');
+$('#helpClose').onclick = () => $('#help').classList.remove('on');
+document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); if (mode === 'fly') togglePause(true); } else if (mode === 'fly') audio.start(); });
+
+initGarage();
+resize();
+requestAnimationFrame(loop);
+window.__fpv = { get quad() { return quad; }, get spec() { return spec; }, get world() { return world; }, state, startFlying, input };

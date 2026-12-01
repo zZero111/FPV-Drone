@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1217">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>FPV Forge</title>
+<style>
+:root { --bg: #0f1217; --panel: #161a21; --panel2: #1d222b; --line: #2a313c; --text: #e7ebf0; --muted: #8a95a5; --accent: #ff8a1f; --good: #3ddc84; --warn: #ffc542; --bad: #ff5a5a; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; }
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#sticks { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: none; }
+button, select, input { font: inherit; color: inherit; }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+button:hover { border-color: #3a4352; }
+button.ghost { background: transparent; }
+select, input[type=text] { width: 100%; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; vertical-align: middle; }
+
+/* ---------- garage ---------- */
+#header { position: fixed; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 14px; padding-top: env(safe-area-inset-top); z-index: 5; pointer-events: none; }
+#header > * { pointer-events: auto; }
+.logo { font-weight: 800; letter-spacing: 0.5px; font-size: 18px; }
+.logo span { color: var(--accent); }
+#flyBtn { margin-left: auto; background: var(--accent); color: #1a1006; border: 0; font-weight: 800; padding: 10px 22px; border-radius: 999px; font-size: 15px; box-shadow: 0 6px 20px rgba(255,138,31,.35); }
+#flyBtn.disabled { opacity: .45; }
+#garage { position: fixed; right: 0; top: 0; bottom: 0; width: min(460px, 46vw); background: rgba(18,21,27,.96); border-left: 1px solid var(--line); display: flex; flex-direction: column; padding-top: calc(56px + env(safe-area-inset-top)); z-index: 4; }
+.tabs { display: flex; gap: 4px; padding: 0 12px 8px; }
+.tabs button { flex: 1; border-radius: 8px; background: transparent; border-color: transparent; color: var(--muted); font-weight: 600; }
+.tabs button.on { background: var(--panel2); border-color: var(--line); color: var(--text); }
+.tab { display: none; overflow-y: auto; padding: 4px 14px 24px; flex: 1; -webkit-overflow-scrolling: touch; }
+.tab.on { display: block; }
+h3 { margin: 18px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+h4 { margin: 12px 0 2px; font-size: 13px; }
+.part { margin-bottom: 10px; }
+.part label, .row label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.specline { font-size: 12px; color: var(--muted); margin-top: 3px; }
+#stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.stat .k { font-size: 11px; color: var(--muted); }
+.stat .v { font-size: 18px; font-weight: 700; }
+.stat .s { font-size: 11px; color: var(--muted); }
+.stat.good .v { color: var(--good); } .stat.warn .v { color: var(--warn); } .stat.bad .v { color: var(--bad); }
+#warnings > div { font-size: 13px; padding: 8px 10px; border-radius: 8px; margin-top: 6px; }
+.err { background: rgba(255,90,90,.12); color: #ffb3b3; } .wrn { background: rgba(255,197,66,.1); color: #ffe2a0; } .ok { background: rgba(61,220,132,.1); color: #b6f5d0; }
+#colors { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#colors label { font-size: 11px; color: var(--muted); text-align: center; }
+#colors input { width: 100%; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: none; padding: 2px; }
+.row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.row > .grow { flex: 1; }
+.saved { display: flex; align-items: center; gap: 6px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; }
+.saved span { flex: 1; }
+.saved button { padding: 4px 10px; }
+.muted { color: var(--muted); font-size: 13px; }
+.slider { display: grid; grid-template-columns: 130px 1fr 70px; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
+.slider label { color: var(--muted); }
+.slider span { text-align: right; font-variant-numeric: tabular-nums; }
+#rateCurve { width: 100%; height: 150px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; }
+.map { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+.axis { display: grid; grid-template-columns: 56px 1fr 44px; gap: 8px; align-items: center; font-size: 12px; margin: 3px 0; }
+.bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.axis b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+#chanOut { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.help p, .help li { color: #c5ccd6; font-size: 13px; }
+kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+@media (max-width: 700px), (orientation: portrait) and (max-width: 1000px) {
+  #garage { left: 0; width: auto; top: auto; height: 58vh; border-left: 0; border-top: 1px solid var(--line); padding-top: 8px; border-radius: 16px 16px 0 0; }
+  #header { background: linear-gradient(#0f1217, rgba(15,18,23,0)); }
+}
+
+/* ---------- flying ---------- */
+#fly, #osd, #static, #pause { display: none; }
+body.flying #garage, body.flying #header { display: none; }
+body.flying #sticks, body.flying #fly, body.flying #osd, body.flying #static { display: block; }
+#osd { position: fixed; inset: 0; pointer-events: none; font: 700 14px/1.25 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 1px 1px 0 #000; }
+#osd > div { position: absolute; }
+#osdBat { left: calc(14px + env(safe-area-inset-left)); top: 62px; }
+#osdTime { right: calc(14px + env(safe-area-inset-right)); top: 62px; text-align: right; }
+#osdMode { left: 50%; transform: translateX(-50%); top: 62px; white-space: nowrap; }
+#osdTel { left: calc(14px + env(safe-area-inset-left)); top: 40%; }
+#osdWarn { left: 50%; top: 30%; transform: translateX(-50%); color: #ffdd57; font-size: 16px; white-space: nowrap; }
+#osdCross { left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid rgba(255,255,255,.7); border-radius: 50%; box-shadow: 0 0 2px #000; }
+#osd .armed { color: #ff5050; }
+.blink { animation: blink .6s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+#fly { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 0; right: 0; display: none; pointer-events: none; }
+body.flying #fly { display: flex; gap: 8px; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
+#fly button { pointer-events: auto; background: rgba(10,12,16,.55); border-color: rgba(255,255,255,.18); color: #fff; font-weight: 700; padding: 9px 14px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+#fly .sp { flex: 1; }
+#armBtn { min-width: 92px; }
+#armBtn.armed { background: rgba(220,40,40,.75); }
+#static { position: fixed; inset: 0; pointer-events: none; opacity: 0; background:
+  repeating-linear-gradient(0deg, rgba(255,255,255,.18) 0 1px, rgba(0,0,0,.25) 1px 3px),
+  repeating-radial-gradient(circle at 37% 61%, #777 0 1px, #111 1px 2px, #bbb 2px 3px); animation: noise .08s steps(3) infinite; }
+@keyframes noise { 0% { background-position: 0 0, 0 0; } 33% { background-position: 0 7px, 13px 5px; } 66% { background-position: 0 3px, -9px 11px; } }
+#pause { position: fixed; inset: 0; background: rgba(8,10,14,.7); z-index: 20; align-items: center; justify-content: center; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+body.paused #pause { display: flex; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; width: min(420px, 92vw); max-height: 90vh; overflow-y: auto; }
+.card h2 { margin: 0 0 12px; }
+.card .btns { display: grid; gap: 8px; }
+.card .btns button { padding: 12px; font-weight: 700; }
+.card .btns .primary { background: var(--accent); color: #1a1006; border: 0; }
+#help { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(8,10,14,.75); }
+#help.on { display: flex; }
+#toast { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%) translateY(20px); background: rgba(10,12,16,.88); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
+#toast.on { opacity: 1; transform: translateX(-50%); }
+#rotateHint { display: none; position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.85); padding: 12px 18px; border-radius: 12px; z-index: 15; pointer-events: none; text-align: center; }
+#rotateHint.on { display: block; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="sticks"></canvas>
+
+<div id="header">
+  <div class="logo">FPV <span>FORGE</span></div>
+  <button id="flyBtn">FLY ▶</button>
+</div>
+
+<div id="garage">
+  <div class="tabs">
+    <button class="on" data-tab="build">Build</button>
+    <button data-tab="tune">Tune</button>
+    <button data-tab="controls">Controls</button>
+  </div>
+
+  <section class="tab on" id="tab-build">
+    <div class="row"><select id="presetSel"></select></div>
+    <h3>Components</h3>
+    <div id="parts"></div>
+    <h3>Performance</h3>
+    <div id="stats"></div>
+    <div id="warnings"></div>
+    <h3>Setup</h3>
+    <div class="slider"><label>Camera uptilt</label><input id="camTilt" type="range" min="0" max="55" step="1"><span id="camTiltV"></span></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="propsOut" type="checkbox"> Props-out motor direction</label></div>
+    <h3>Paint</h3>
+    <div id="colors">
+      <div><input type="color" data-c="frame"><label>Frame</label></div>
+      <div><input type="color" data-c="motor"><label>Motors</label></div>
+      <div><input type="color" data-c="prop"><label>Props</label></div>
+      <div><input type="color" data-c="battery"><label>Battery</label></div>
+      <div><input type="color" data-c="canopy"><label>TPU</label></div>
+    </div>
+    <h3>Saved builds</h3>
+    <div class="row"><input id="buildName" class="grow" type="text" placeholder="Build name" maxlength="30"><button id="saveBuild">Save</button></div>
+    <div id="savedList"></div>
+  </section>
+
+  <section class="tab" id="tab-tune">
+    <h3>Rates (Actual)</h3>
+    <canvas id="rateCurve"></canvas>
+    <div id="rates"></div>
+    <h3>PID &amp; filters</h3>
+    <div id="pids"></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="airmode" type="checkbox"> Air mode (full control at zero throttle)</label></div>
+    <div class="row"><span class="grow muted">Start in flight mode</span><select id="modeSel" style="width:auto"><option value="acro">Acro (rate)</option><option value="angle">Angle (self-level)</option><option value="horizon">Horizon</option></select></div>
+    <button id="resetTune">Reset tune to defaults</button>
+    <h3>Environment</h3>
+    <div id="envSettings"></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="gusts" type="checkbox"> Gusty wind</label></div>
+    <div class="row"><span class="grow muted">Crash damage</span><select id="crashSel" style="width:auto"><option value="realistic">Realistic</option><option value="tough">Tough</option><option value="off">Indestructible</option></select></div>
+    <h3>Display &amp; sound</h3>
+    <div class="row"><span class="grow muted">Graphics</span><select id="qualitySel" style="width:auto"><option value="high">High (shadows)</option><option value="low">Fast</option></select></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="soundChk" type="checkbox"> Motor sound</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="sticksChk" type="checkbox"> Show touch sticks</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="staticChk" type="checkbox"> Video static on crash</label></div>
+  </section>
+
+  <section class="tab" id="tab-controls">
+    <h3>Controller / radio</h3>
+    <p id="padStatus" class="muted"></p>
+    <div class="row"><span class="grow muted">Layout</span><select id="padPreset" style="width:auto"><option value="gamepad">Gamepad (mode 2)</option><option value="radio">RC radio, USB joystick (AETR)</option></select></div>
+    <div class="map"><span>Throttle</span><select id="mapThr"></select><label><input id="mapThrInv" type="checkbox"> inv</label></div>
+    <div class="map"><span>Yaw</span><select id="mapYaw"></select><label><input id="mapYawInv" type="checkbox"> inv</label></div>
+    <div class="map"><span>Pitch</span><select id="mapPitch"></select><label><input id="mapPitchInv" type="checkbox"> inv</label></div>
+    <div class="map"><span>Roll</span><select id="mapRoll"></select><label><input id="mapRollInv" type="checkbox"> inv</label></div>
+    <div class="map"><span>Arm</span><select id="mapArm"></select><span></span></div>
+    <div class="map"><span>Mode</span><select id="mapMode"></select><span></span></div>
+    <div class="map"><span>Reset</span><select id="mapReset"></select><span></span></div>
+    <div class="map"><span>Camera</span><select id="mapView"></select><span></span></div>
+    <div class="row"><button id="calBtn">Calibrate sticks</button><button id="calClear" class="ghost">Clear</button></div>
+    <div id="axes"></div>
+    <div id="chanOut"></div>
+    <h3>Other inputs</h3>
+    <div class="help">
+      <p><b>Touch:</b> left stick = throttle (stays where you leave it) + yaw, right stick = pitch + roll. Buttons along the top arm, change mode, camera and reset.</p>
+      <p><b>Keyboard:</b> <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> cut throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, arrow keys pitch/roll, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>R</kbd> reset, <kbd>Esc</kbd> menu.</p>
+    </div>
+  </section>
+</div>
+
+<div id="osd">
+  <div id="osdBat"></div><div id="osdMode"></div><div id="osdTime"></div><div id="osdTel"></div><div id="osdWarn"></div><div id="osdCross"></div>
+</div>
+<div id="static"></div>
+<div id="fly">
+  <button id="armBtn">ARM</button>
+  <button id="modeBtn">ACRO</button>
+  <span class="sp"></span>
+  <button id="viewBtn">FPV</button>
+  <button id="resetBtn">RESET</button>
+  <button id="menuBtn">☰</button>
+</div>
+<div id="pause"><div class="card">
+  <h2>Paused</h2>
+  <div class="btns">
+    <button id="resumeBtn" class="primary">Resume</button>
+    <button id="helpBtn">How to fly</button>
+    <button id="garageBtn">Back to garage</button>
+  </div>
+</div></div>
+<div id="help"><div class="card help">
+  <h2>How to fly</h2>
+  <ol>
+    <li>Pull the throttle all the way down, then press <b>ARM</b>. Props spin at idle.</li>
+    <li>Raise throttle gently to take off. Hover is around the throttle % shown in the garage.</li>
+    <li><b>Acro</b> mode (default, like real FPV): the sticks set rotation <i>rate</i>. The quad holds whatever angle you leave it at, so you tilt forward and add throttle to fly forward, then level it back out yourself.</li>
+    <li><b>Angle</b> mode self-levels when you let go of the stick. Good for learning. <b>Horizon</b> mixes the two.</li>
+    <li>Fly through the glowing gate to start a lap. Gates are numbered 1–8.</li>
+    <li>Watch the battery: voltage sags under load, and below about 3.3V per cell it's time to land.</li>
+  </ol>
+  <div class="btns"><button id="helpClose" class="primary">Got it</button></div>
+</div></div>
+<div id="toast"></div>
+<div id="rotateHint">↻ Rotate your phone to landscape</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
