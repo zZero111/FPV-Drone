@@ -52,5 +52,12 @@ export class DroneAudio {
     g.gain.setTargetAtTime(0, ctx.currentTime + 0.05, 0.08);
     s.connect(f); f.connect(g); g.connect(ctx.destination); s.start(); s.stop(ctx.currentTime + 0.6);
   }
+  beep() {
+    if (!this.ctx || !this.on) return;
+    const ctx = this.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.value = 3800; g.gain.value = 0.06;
+    g.gain.setTargetAtTime(0, ctx.currentTime + 0.12, 0.02);
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.25);
+  }
   suspend() { if (this.ctx) this.ctx.suspend(); }
 }

@@ -55,11 +55,22 @@ h4 { margin: 12px 0 2px; font-size: 13px; }
 .saved span { flex: 1; }
 .saved button { padding: 4px 10px; }
 .muted { color: var(--muted); font-size: 13px; }
+.extra { display: flex; gap: 10px; align-items: flex-start; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; cursor: pointer; }
+.extra input { margin-top: 2px; flex: none; }
+.extra small { color: var(--muted); }
+#schemes { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.scheme { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12px; }
+.scheme i { width: 18px; height: 18px; border-radius: 50%; flex: none; border: 1px solid rgba(255,255,255,.25); }
+#looks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.look label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.look input[type=color] { width: 100%; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: none; padding: 2px; }
+.map button { padding: 4px 10px; font-size: 12px; }
+#bindMsg { color: var(--accent); font-weight: 700; min-height: 1.2em; margin: 4px 0; }
 .slider { display: grid; grid-template-columns: 130px 1fr 70px; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
 .slider label { color: var(--muted); }
 .slider span { text-align: right; font-variant-numeric: tabular-nums; }
 #rateCurve { width: 100%; height: 150px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; }
-.map { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+.map { display: grid; grid-template-columns: 62px 1fr auto auto; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
 .axis { display: grid; grid-template-columns: 56px 1fr 44px; gap: 8px; align-items: center; font-size: 12px; margin: 3px 0; }
 .bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
 .bar i { display: block; height: 100%; background: var(--accent); }
@@ -142,7 +153,11 @@ body.paused #pause { display: flex; }
     <h3>Setup</h3>
     <div class="slider"><label>Camera uptilt</label><input id="camTilt" type="range" min="0" max="55" step="1"><span id="camTiltV"></span></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="propsOut" type="checkbox"> Props-out motor direction</label></div>
-    <h3>Paint</h3>
+    <h3>Accessories</h3>
+    <div id="extras"></div>
+    <h3>Paint schemes</h3>
+    <div id="schemes"></div>
+    <h3>Custom paint</h3>
     <div id="colors">
       <div><input type="color" data-c="frame"><label>Frame</label></div>
       <div><input type="color" data-c="motor"><label>Motors</label></div>
@@ -150,6 +165,8 @@ body.paused #pause { display: flex; }
       <div><input type="color" data-c="battery"><label>Battery</label></div>
       <div><input type="color" data-c="canopy"><label>TPU</label></div>
     </div>
+    <h3>Style</h3>
+    <div id="looks"></div>
     <h3>Saved builds</h3>
     <div class="row"><input id="buildName" class="grow" type="text" placeholder="Build name" maxlength="30"><button id="saveBuild">Save</button></div>
     <div id="savedList"></div>
@@ -182,22 +199,35 @@ body.paused #pause { display: flex; }
   <section class="tab" id="tab-controls">
     <h3>Controller / radio</h3>
     <p id="padStatus" class="muted"></p>
-    <div class="row"><span class="grow muted">Layout</span><select id="padPreset" style="width:auto"><option value="gamepad">Gamepad (mode 2)</option><option value="radio">RC radio, USB joystick (AETR)</option></select></div>
-    <div class="map"><span>Throttle</span><select id="mapThr"></select><label><input id="mapThrInv" type="checkbox"> inv</label></div>
-    <div class="map"><span>Yaw</span><select id="mapYaw"></select><label><input id="mapYawInv" type="checkbox"> inv</label></div>
-    <div class="map"><span>Pitch</span><select id="mapPitch"></select><label><input id="mapPitchInv" type="checkbox"> inv</label></div>
-    <div class="map"><span>Roll</span><select id="mapRoll"></select><label><input id="mapRollInv" type="checkbox"> inv</label></div>
-    <div class="map"><span>Arm</span><select id="mapArm"></select><span></span></div>
-    <div class="map"><span>Mode</span><select id="mapMode"></select><span></span></div>
-    <div class="map"><span>Reset</span><select id="mapReset"></select><span></span></div>
-    <div class="map"><span>Camera</span><select id="mapView"></select><span></span></div>
+    <div class="row"><span class="grow muted">Layout</span><select id="padPreset" style="width:auto"><option value="gamepad">Gamepad (mode 2)</option><option value="gamepad1">Gamepad (mode 1)</option><option value="radio">RC radio, USB joystick (AETR)</option><option value="custom">Custom</option></select></div>
+    <p class="muted" style="margin:4px 0">Easiest setup: press <b>Bind</b> next to a control, then move that stick or press that button.</p>
+    <div id="bindMsg"></div>
+    <div class="map"><span>Throttle</span><select id="mapThr"></select><label><input id="mapThrInv" type="checkbox"> inv</label><button data-bind="thr">Bind</button></div>
+    <div class="map"><span>Yaw</span><select id="mapYaw"></select><label><input id="mapYawInv" type="checkbox"> inv</label><button data-bind="yaw">Bind</button></div>
+    <div class="map"><span>Pitch</span><select id="mapPitch"></select><label><input id="mapPitchInv" type="checkbox"> inv</label><button data-bind="pitch">Bind</button></div>
+    <div class="map"><span>Roll</span><select id="mapRoll"></select><label><input id="mapRollInv" type="checkbox"> inv</label><button data-bind="roll">Bind</button></div>
+    <div class="map"><span>Arm</span><select id="mapArm"></select><span></span><button data-bind="arm">Bind</button></div>
+    <div class="map"><span>Mode</span><select id="mapMode"></select><span></span><button data-bind="mode">Bind</button></div>
+    <div class="map"><span>Reset</span><select id="mapReset"></select><span></span><button data-bind="reset">Bind</button></div>
+    <div class="map"><span>Camera</span><select id="mapView"></select><span></span><button data-bind="view">Bind</button></div>
+    <div id="padSliders"></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="rumbleChk" type="checkbox"> Rumble on hits and crashes</label></div>
     <div class="row"><button id="calBtn">Calibrate sticks</button><button id="calClear" class="ghost">Clear</button></div>
     <div id="axes"></div>
     <div id="chanOut"></div>
+    <h3>Touch controls</h3>
+    <div class="row"><span class="grow muted">Stick mode</span><select id="stickMode" style="width:auto">
+      <option value="2">Mode 2: throttle left (most common)</option><option value="1">Mode 1: throttle right</option>
+      <option value="3">Mode 3: throttle right, yaw right</option><option value="4">Mode 4: throttle left, yaw right</option></select></div>
+    <div id="touchSliders"></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltChk" type="checkbox"> Tilt phone to fly (replaces the pitch/roll stick)</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltInvP" type="checkbox"> Invert tilt forward/back</label>&nbsp;&nbsp;<label style="margin:0;color:var(--text)"><input id="tiltInvR" type="checkbox"> Invert tilt left/right</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="vibrateChk" type="checkbox"> Vibrate on crash</label></div>
     <h3>Other inputs</h3>
     <div class="help">
       <p><b>Touch:</b> left stick = throttle (stays where you leave it) + yaw, right stick = pitch + roll. Buttons along the top arm, change mode, camera and reset.</p>
-      <p><b>Keyboard:</b> <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> cut throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, arrow keys pitch/roll, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>R</kbd> reset, <kbd>Esc</kbd> menu.</p>
+      <p><b>Keyboard:</b> <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> cut throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, arrow keys pitch/roll, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>R</kbd> reset, <kbd>Esc</kbd>/<kbd>P</kbd> menu.</p>
+      <p><b>Controllers:</b> any gamepad (Xbox, PlayStation, Switch Pro, generic USB/Bluetooth) or an RC radio in USB joystick mode. Press a button once so the browser sees it. Standard gamepads: RB arm, LB mode, Y reset, A camera, Start pause.</p>
     </div>
   </section>
 </div>
@@ -223,6 +253,7 @@ body.paused #pause { display: flex; }
     <div id="trackAbout" class="muted"></div>
     <label class="muted" style="margin-top:6px">Teleport to</label>
     <select id="spotSel"></select>
+    <button id="tiltBtn">Re-centre tilt</button>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>
   </div>

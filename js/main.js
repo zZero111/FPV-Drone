@@ -1,9 +1,9 @@
 import * as THREE from '../lib/three.module.min.js';
-import { PART_LISTS, PRESETS, DEFAULT_COLORS, defaultBuild } from './parts.js';
+import { PART_LISTS, PRESETS, DEFAULT_COLORS, defaultBuild, normalizeBuild, EXTRAS, LOOKS, PAINT_SCHEMES } from './parts.js';
 import { deriveSpec, Quad, PHYS_HZ, DEFAULT_TUNE, actualRate, qRot } from './sim.js';
 import { buildDroneModel } from './model.js';
 import { buildWorld, TRACKS } from './world.js';
-import { Input, DEFAULT_PAD, PAD_PRESETS } from './input.js';
+import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH } from './input.js';
 import { DroneAudio } from './audio.js';
 
 const $ = s => document.querySelector(s);
@@ -14,7 +14,7 @@ const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t 
 // ---------------- persistent state ----------------
 const SAVE_KEY = 'fpvforge.v1';
 const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, view: 'fpv', staticFx: true };
-let state = { build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
+let state = { touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s) {
@@ -23,7 +23,8 @@ try {
     if (!state.settings.v2) { state.settings.v2 = true; state.settings.mode = 'easy'; state.settings.crash = 'tough'; } // new easier defaults
     state.tune = Object.assign(clone(DEFAULT_TUNE), s.tune || {});
     state.pad = Object.assign(clone(DEFAULT_PAD), s.pad || {});
-    state.build.colors = Object.assign(clone(DEFAULT_COLORS), state.build.colors || {});
+    normalizeBuild(state.build);
+    state.touch = Object.assign(clone(DEFAULT_TOUCH), s.touch || {});
   }
 } catch (e) { /* ignore corrupt save */ }
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { } };
@@ -34,18 +35,33 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 4000);
 let world = null; // built lazily on first flight
-const show = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(32, 1, 0.005, 50), yaw: 0.6, pitch: 0.42, zoom: 1, drag: null, model: null };
+const show = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(32, 1, 0.005, 50), yaw: 0.6, pitch: 0.42, zoom: 0.72, drag: null, model: null };
 {
   const s = show.scene;
   s.background = new THREE.Color('#12151b');
   s.add(new THREE.HemisphereLight('#cfe3ff', '#20242c', 1.2));
   const key = new THREE.DirectionalLight('#ffffff', 2.4); key.position.set(2, 4, 3); s.add(key);
   const rim = new THREE.DirectionalLight('#7fb2ff', 1.4); rim.position.set(-3, 2, -3); s.add(rim);
-  const floor = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.02, 64), new THREE.MeshStandardMaterial({ color: '#1c2129', roughness: 0.9 }));
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.02, 64), new THREE.MeshStandardMaterial({ color: '#161a21', roughness: 0.95, envMapIntensity: 0.1 }));
   floor.position.y = -0.01; s.add(floor); show.floor = floor;
   const grid = new THREE.GridHelper(2, 20, '#2c3440', '#232a33'); grid.position.y = 0.001; s.add(grid); show.grid = grid;
 }
 
+// studio environment map: soft light panels so carbon, metal and clear-coat get real reflections
+let ENV_MAP = null;
+{
+  const env = new THREE.Scene();
+  env.background = new THREE.Color('#1c1f25');
+  const panel = (c, i, x, y, z, sx, sy, ry = 0, rx = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sy), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(i), side: THREE.DoubleSide })); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); env.add(m); };
+  panel('#ffffff', 1.5, 0, 6, 0, 8, 8, 0, Math.PI / 2);
+  panel('#fff3e0', 1.0, 7, 2, 0, 5, 4, -Math.PI / 2);
+  panel('#d8e8ff', 0.8, -7, 2, 2, 5, 4, Math.PI / 2);
+  panel('#ffffff', 0.5, 0, 1, -7, 10, 3);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshBasicMaterial({ color: '#22252b' })); floor.rotation.x = -Math.PI / 2; floor.position.y = -2; env.add(floor);
+  const pm = new THREE.PMREMGenerator(renderer);
+  ENV_MAP = pm.fromScene(env, 0.02).texture;
+  show.scene.environment = ENV_MAP;
+}
 function applyQuality() {
   const q = state.settings.quality;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q === 'high' ? 2 : 1.25));
@@ -99,6 +115,9 @@ function syncBuildUI() {
   $('#camTilt').value = state.build.camTilt; $('#camTiltV').textContent = state.build.camTilt + '°';
   $('#propsOut').checked = !!state.build.propsOut;
   $('#buildName').value = state.build.name || '';
+  for (const c of $$('#extras input')) c.checked = !!state.build.extras[c.dataset.x];
+  for (const sel of $$('#looks select')) sel.value = state.build.looks[sel.dataset.l];
+  $('#ledColor').value = state.build.looks.led || '#00e5ff';
 }
 function renderStats() {
   const st = spec.stats;
@@ -126,7 +145,7 @@ function onBuildChanged() {
 }
 function rebuildShowModel() {
   if (show.model) { show.scene.remove(show.model.group); show.model.dispose(); }
-  show.model = buildDroneModel(spec, state.build.colors);
+  show.model = buildDroneModel(spec, state.build.colors, state.build.looks, state.build.extras);
   const lift = -Math.min(...spec.contacts.map(c => c[1]));
   show.model.group.position.y = lift;
   show.scene.add(show.model.group);
@@ -139,7 +158,7 @@ function renderSaved() {
   state.saved.forEach((b, i) => {
     const d = document.createElement('div'); d.className = 'saved';
     d.innerHTML = `<span>${b.name || 'Build ' + (i + 1)}</span><button data-a="load">Load</button><button data-a="del" class="ghost">✕</button>`;
-    d.querySelector('[data-a=load]').onclick = () => { state.build = clone(b); onBuildChanged(); toast('Loaded ' + (b.name || 'build')); };
+    d.querySelector('[data-a=load]').onclick = () => { state.build = normalizeBuild(clone(b)); onBuildChanged(); toast('Loaded ' + (b.name || 'build')); };
     d.querySelector('[data-a=del]').onclick = () => { state.saved.splice(i, 1); save(); renderSaved(); };
     box.appendChild(d);
   });
@@ -148,7 +167,17 @@ function initGarage() {
   buildPartUI();
   const pre = $('#presetSel');
   pre.innerHTML = '<option value="">Load a preset build…</option>' + PRESETS.map((p, i) => `<option value="${i}">${p.name}</option>`).join('');
-  pre.onchange = () => { if (pre.value === '') return; state.build = clone(PRESETS[+pre.value]); pre.value = ''; onBuildChanged(); toast('Preset loaded'); };
+  pre.onchange = () => { if (pre.value === '') return; state.build = normalizeBuild(clone(PRESETS[+pre.value])); pre.value = ''; onBuildChanged(); toast('Preset loaded'); };
+  // accessories
+  $('#extras').innerHTML = Object.entries(EXTRAS).map(([k, x]) => `<label class="extra"><input type="checkbox" data-x="${k}"><span><b>${x.name}</b><br><small>${x.desc}</small></span></label>`).join('');
+  for (const c of $$('#extras input')) c.onchange = () => { state.build.extras[c.dataset.x] = c.checked; onBuildChanged(); };
+  // looks
+  $('#looks').innerHTML = Object.entries(LOOKS).map(([k, l]) => `<div class="look"><label>${l.label}</label><select data-l="${k}">${Object.entries(l.opts).map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></div>`).join('')
+    + `<div class="look"><label>LED colour</label><input type="color" id="ledColor"></div>`;
+  for (const sel of $$('#looks select')) sel.onchange = () => { state.build.looks[sel.dataset.l] = sel.value; rebuildShowModel(); save(); };
+  $('#ledColor').oninput = e => { state.build.looks.led = e.target.value; if (!state.build.extras.leds) { state.build.extras.leds = true; onBuildChanged(); } else { rebuildShowModel(); save(); } };
+  $('#schemes').innerHTML = Object.entries(PAINT_SCHEMES).map(([n, c]) => `<button class="scheme" data-s="${n}" title="${n}"><i style="background:linear-gradient(135deg,${c.frame} 0 40%,${c.motor} 40% 60%,${c.prop} 60% 80%,${c.canopy} 80%)"></i>${n}</button>`).join('');
+  for (const b of $$('#schemes button')) b.onclick = () => { state.build.colors = Object.assign({}, PAINT_SCHEMES[b.dataset.s]); syncBuildUI(); rebuildShowModel(); save(); };
   for (const inp of $$('#colors input')) inp.addEventListener('input', () => { state.build.colors[inp.dataset.c] = inp.value; rebuildShowModel(); save(); });
   $('#camTilt').addEventListener('input', e => { state.build.camTilt = +e.target.value; $('#camTiltV').textContent = e.target.value + '°'; spec = deriveSpec(state.build); rebuildShowModel(); save(); });
   $('#propsOut').addEventListener('change', e => { state.build.propsOut = e.target.checked; onBuildChanged(); });
@@ -207,7 +236,6 @@ function initTune() {
   const e = $('#envSettings'); e.innerHTML = '';
   slider(e, 'Wind', 0, 12, 0.5, () => state.settings.wind, v => state.settings.wind = v, v => v + ' m/s');
   slider(e, 'Easy mode speed', 12, 50, 1, () => state.tune.easyAngle ?? 30, v => state.tune.easyAngle = v, v => v <= 20 ? v + '° (gentle)' : v >= 40 ? v + '° (fast)' : v + '°');
-  slider(e, 'Touch stick sensitivity', 0.6, 1.8, 0.05, () => state.settings.touchSens || 1, v => state.settings.touchSens = v, v => Math.round(v * 100) + '%');
   slider(e, 'Camera FOV', 70, 150, 1, () => state.settings.fov, v => state.settings.fov = v, v => v + '°');
   const S = state.settings;
   const bindSel = (id, key, after) => { const el = $(id); el.value = String(S[key]); el.onchange = () => { S[key] = el.type === 'checkbox' ? el.checked : el.value; save(); after && after(); }; if (el.type === 'checkbox') el.checked = !!S[key]; };
@@ -243,6 +271,35 @@ function initControls() {
     const inv = $(id + 'Inv'); inv.checked = P[ch].inv; inv.onchange = () => { P[ch].inv = inv.checked; input.setPadConfig(P); save(); };
   };
   chSel('#mapThr', 'thr'); chSel('#mapYaw', 'yaw'); chSel('#mapPitch', 'pitch'); chSel('#mapRoll', 'roll');
+  // press-to-bind buttons
+  const ASK = { thr: 'Push the THROTTLE stick UP', yaw: 'Push the YAW stick RIGHT', pitch: 'Push the PITCH stick UP (forward)', roll: 'Push the ROLL stick RIGHT',
+    arm: 'Press the button / flip the switch you want for ARM', mode: 'Press the button / flip the switch for FLIGHT MODE', reset: 'Press the button for RESET', view: 'Press the button for CAMERA VIEW' };
+  for (const b of $$('[data-bind]')) b.onclick = () => {
+    const what = b.dataset.bind, isSw = ['arm', 'mode', 'reset', 'view'].includes(what);
+    if (!input.findPad()) { toast('Connect a controller and press any button first', 2500); return; }
+    b.textContent = '…'; $('#bindMsg').textContent = ASK[what] + ' (10 s)';
+    input.startBind(what, isSw, r => {
+      b.textContent = 'Bind'; $('#bindMsg').textContent = '';
+      if (!r) { toast('Nothing detected'); return; }
+      P[what] = r; P.preset = 'custom'; input.setPadConfig(P); save(); initControls();
+      toast(`${what.toUpperCase()} → ${r.kind ? (r.kind === 'button' ? 'button ' : 'axis ') + r.index : 'axis ' + r.axis + (r.inv ? ' (inverted)' : '')}`, 2000);
+    });
+  };
+  const pc = $('#padSliders'); pc.innerHTML = '';
+  slider(pc, 'Stick deadzone', 0, 0.2, 0.01, () => P.deadband ?? 0.04, v => { P.deadband = v; input.setPadConfig(P); }, v => Math.round(v * 100) + '%');
+  slider(pc, 'Stick expo', 0, 0.8, 0.05, () => P.expo ?? 0.2, v => { P.expo = v; input.setPadConfig(P); }, v => Math.round(v * 100) + '%');
+  const rb = $('#rumbleChk'); rb.checked = P.rumble !== false; rb.onchange = () => { P.rumble = rb.checked; input.setPadConfig(P); save(); };
+  // touch options
+  const T = state.touch;
+  const tm = $('#stickMode'); tm.value = String(T.stickMode); tm.onchange = () => { T.stickMode = +tm.value; input.setTouchOptions(T); save(); };
+  const tc = $('#touchSliders'); tc.innerHTML = '';
+  slider(tc, 'Stick size', 0.7, 1.5, 0.05, () => T.size, v => { T.size = v; input.setTouchOptions(T); }, v => Math.round(v * 100) + '%');
+  slider(tc, 'Stick opacity', 0.2, 1, 0.05, () => T.opacity, v => { T.opacity = v; input.setTouchOptions(T); }, v => Math.round(v * 100) + '%');
+  slider(tc, 'Stick sensitivity', 0.6, 1.8, 0.05, () => state.settings.touchSens || 1, v => state.settings.touchSens = v, v => Math.round(v * 100) + '%');
+  slider(tc, 'Tilt sensitivity', 0.5, 2, 0.05, () => T.tiltSens, v => { T.tiltSens = v; input.setTouchOptions(T); }, v => Math.round(v * 100) + '%');
+  const chk = (id, key, after) => { const el = $(id); el.checked = !!T[key]; el.onchange = () => { T[key] = el.checked; input.setTouchOptions(T); save(); after && after(); }; };
+  chk('#tiltChk', 'tilt', () => { if (T.tilt) input.enableTilt().then(ok => toast(ok ? 'Tilt control on. It re-centres to however you hold the phone when you start flying' : 'Tilt not available on this device', 2800)); });
+  chk('#tiltInvP', 'tiltInvP'); chk('#tiltInvR', 'tiltInvR'); chk('#vibrateChk', 'vibrate');
   const swSel = (id, key) => {
     const el = $(id);
     el.innerHTML = [...Array(16)].map((_, i) => `<option value="button:${i}">Button ${i}</option>`).join('') + [...Array(8)].map((_, i) => `<option value="axis:${i}">Switch on axis ${i}</option>`).join('');
@@ -251,7 +308,7 @@ function initControls() {
   };
   swSel('#mapArm', 'arm'); swSel('#mapMode', 'mode'); swSel('#mapReset', 'reset'); swSel('#mapView', 'view');
   $('#padPreset').value = P.preset || 'gamepad';
-  $('#padPreset').onchange = e => { Object.assign(P, clone(PAD_PRESETS[e.target.value]), { preset: e.target.value }); input.setPadConfig(P); save(); initControls(); };
+  $('#padPreset').onchange = e => { if (!PAD_PRESETS[e.target.value]) return; Object.assign(P, clone(PAD_PRESETS[e.target.value]), { preset: e.target.value }); input.setPadConfig(P); save(); initControls(); };
   $('#calBtn').onclick = () => {
     if (!calibrating) { calibrating = {}; $('#calBtn').textContent = 'Finish calibration'; toast('Move every stick and switch to its limits, then press Finish'); }
     else { P.cal = calibrating; calibrating = null; input.setPadConfig(P); save(); $('#calBtn').textContent = 'Calibrate sticks'; toast('Calibration saved'); }
@@ -260,7 +317,7 @@ function initControls() {
 }
 function updateControlsTab() {
   const gp = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(p => p && p.connected);
-  $('#padStatus').textContent = gp ? `Connected: ${gp.id}` : 'No controller detected. Plug in a gamepad or your radio (USB joystick mode) and press any button.';
+  $('#padStatus').textContent = gp ? `Connected: ${gp.id}${gp.mapping === 'standard' ? ' (standard layout: Start = pause)' : ''}` : 'No controller detected. Plug in a gamepad or your radio (USB joystick mode) and press any button.';
   const box = $('#axes');
   if (!gp) { box.innerHTML = ''; return; }
   if (box.children.length !== gp.axes.length) box.innerHTML = gp.axes.map((_, i) => `<div class="axis"><span>Axis ${i}</span><div class="bar"><i></i></div><b></b></div>`).join('');
@@ -277,6 +334,7 @@ function updateControlsTab() {
 function ensureWorld() {
   if (world) return;
   world = buildWorld(state.settings.quality);
+  world.scene.environment = ENV_MAP;
   for (const g of world.tracks.flatMap(t => t.gates)) {
     const m = new THREE.Mesh(g.round ? new THREE.CircleGeometry(g.round, 32) : new THREE.PlaneGeometry(g.w, g.h), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...g.right), new THREE.Vector3(...g.up), new THREE.Vector3(-g.fwd[0], -g.fwd[1], -g.fwd[2]));
@@ -311,13 +369,16 @@ function startFlying() {
   quad = new Quad(spec, state.tune);
   quad.mode = state.settings.mode;
   if (flyModel) { world.scene.remove(flyModel.group); flyModel.dispose(); }
-  flyModel = buildDroneModel(spec, state.build.colors);
+  flyModel = buildDroneModel(spec, state.build.colors, state.build.looks, state.build.extras);
   world.scene.add(flyModel.group);
   blob.visible = state.settings.quality !== 'high';
   resetQuad();
   mode = 'fly'; paused = false;
   document.body.classList.add('flying'); document.body.classList.remove('paused');
   input.enabled = true; input.showSticks = state.settings.sticks;
+  input.setTouchOptions(state.touch);
+  if (state.touch.tilt) input.enableTilt();
+  input.tiltZero = null;
   audio.start(); audio.on = state.settings.sound;
   try { if (matchMedia('(pointer: coarse)').matches && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => { })).catch(() => { }); } catch (e) { }
   if (!state.seenHelp2) { $('#help').classList.add('on'); state.seenHelp2 = true; save(); }
@@ -421,7 +482,7 @@ function checkGates(prev, cur) {
 
 const chase = { pos: new THREE.Vector3(), init: false };
 const tmpQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion(), v3 = new THREE.Vector3(), v3b = new THREE.Vector3();
-let physAcc = 0, osdT = 0;
+let physAcc = 0, osdT = 0, buzzT = 0.6;
 function flyFrame(dt) {
   input.update(dt);
   handleActions();
@@ -445,15 +506,17 @@ function flyFrame(dt) {
     world.updateNearby(quad.p, spec.radius + speed * dt + 1);
     physAcc += dt;
     const h = 1 / PHYS_HZ; let n = 0;
-    quad.spec.durability = spec.parts.frame.durability * ({ realistic: 1, tough: 2.2, off: 1000 }[S.crash] || 1);
+    quad.spec.durability = spec.baseDurability * ({ realistic: 1, tough: 2.2, off: 1000 }[S.crash] || 1);
     while (physAcc >= h && n < 60) { quad.step(h, world); physAcc -= h; n++; }
     if (n >= 60) physAcc = 0;
     checkGates(prev, quad.p);
     // water: electronics + water = dead quad
     if (!quad.crashed && quad.p[1] < world.water + 0.02 && world.height(quad.p[0], quad.p[2]) < world.water) { quad.crashed = true; quad.armed = false; quad.crashMsg = 'SPLASHED'; quad.v = quad.v.map(x => x * 0.2); }
     if (quad.p[1] < world.water) { for (let i = 0; i < 3; i++) quad.v[i] *= 0.9; quad.w = quad.w.map(x => x * 0.9); }
-    if (quad.lastImpact > 1.5) { audio.thud(quad.lastImpact); if (quad.crashed && quad.lastImpact > 4) staticT = 0.7; quad.lastImpact = 0; }
-    if (quad.crashed && !quad._crashShown) { quad._crashShown = true; staticT = Math.max(staticT, 0.6); toast(quad.crashMsg + ' · press RESET', 2500); }
+    if (quad.lastImpact > 1.5) { audio.thud(quad.lastImpact); if (!quad.crashed) input.rumble(Math.min(0.8, quad.lastImpact / 8), 120); if (quad.crashed && quad.lastImpact > 4) staticT = 0.7; quad.lastImpact = 0; }
+    if (quad.crashed && !quad._crashShown) {
+      input.rumble(1, 400); if (state.touch.vibrate && navigator.vibrate && input.out.source === 'touch') navigator.vibrate([60, 40, 120]);
+      quad._crashShown = true; staticT = Math.max(staticT, 0.6); toast(quad.crashMsg + ' · press RESET', 2500); }
     if (quad.failMsg && !quad._failShown) { quad._failShown = true; toast(quad.failMsg + ' (ESC overloaded)', 3000); }
   }
   // drone model
@@ -500,8 +563,11 @@ function flyFrame(dt) {
   // OSD (throttled)
   osdT -= dt; if (osdT <= 0) { osdT = 0.08; updateOSD(o); }
   staticT = Math.max(0, staticT - dt);
+  // lost-model buzzer
+  if (spec.extras && spec.extras.buzzer && quad.crashed) { buzzT -= dt; if (buzzT <= 0) { buzzT = 0.9; audio.beep(); } } else buzzT = 0.6;
   $('#static').style.opacity = state.settings.staticFx && view === 'fpv' ? Math.min(1, staticT * 2) : 0;
   input.setCenterThrottle(quad.mode === 'easy');
+  input.easySteer = state.tune.easySteer !== false;
   input.showSticks = state.settings.sticks; input.draw();
   renderer.render(world.scene, camera);
 }
@@ -539,7 +605,14 @@ function updateOSD(o) {
   let lapTxt = '';
   if (T) lapTxt = `<br>${T.sprint ? 'RUN' : 'LAP'} ${lap.running ? fmtTime(quad.time - lap.start) : (lap.last != null ? fmtTime(lap.last) : '--')}<br>GATE ${lap.next + 1}/${world.gates.length}<br>BEST ${fmtTime(state.best[bestKey()])}`;
   $('#osdTime').innerHTML = `⏱ ${m}:${String(Math.floor(t % 60)).padStart(2, '0')}${lapTxt}`;
-  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>AGL ${(quad.agl ?? quad.p[1]).toFixed(1)} m<br>THR ${(o.thr * 100).toFixed(0)}%`;
+  let home = '';
+  if (spec.extras && spec.extras.gps) {
+    const sp = startAt || world.spots[0], dx = sp.pos[0] - quad.p[0], dz = sp.pos[2] - quad.p[2];
+    const fw = qRot(quad.q, 0, 0, -1, [0, 0, 0]);
+    const rel = Math.atan2(dx, -dz) - Math.atan2(fw[0], -fw[2]);
+    home = `<br><span style="display:inline-block;transform:rotate(${rel}rad)">⬆</span> HOME ${Math.hypot(dx, dz).toFixed(0)}m<br>SATS 14`;
+  }
+  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>AGL ${(quad.agl ?? quad.p[1]).toFixed(1)} m<br>THR ${(o.thr * 100).toFixed(0)}%${home}`;
   const warn = [];
   if (quad.crashed) warn.push(quad.crashMsg);
   if (quad.dead.some(d => d)) warn.push('MOTOR FAILURE');
@@ -599,6 +672,9 @@ $('#viewBtn').onclick = cycleView;
 $('#resetBtn').onclick = resetQuad;
 $('#menuBtn').onclick = () => togglePause(true);
 $('#resumeBtn').onclick = () => togglePause(false);
+$('#tiltBtn').onclick = () => { input.recenterTilt(); togglePause(false); toast('Tilt re-centred', 900); };
+addEventListener('gamepadconnected', e => { toast(`Controller connected: ${e.gamepad.id.slice(0, 40)}`, 2500); });
+addEventListener('gamepaddisconnected', () => toast('Controller disconnected', 2000));
 $('#garageBtn').onclick = backToGarage;
 $('#helpBtn').onclick = () => $('#help').classList.add('on');
 $('#helpClose').onclick = () => $('#help').classList.remove('on');

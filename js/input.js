@@ -1,4 +1,4 @@
-// Inputs: on-screen touch sticks (mode 2), keyboard, and gamepads / RC transmitters in USB joystick mode.
+// Inputs: on-screen touch sticks (stick modes 1-4), phone tilt, keyboard, and gamepads / RC transmitters in USB joystick mode.
 // Produces { thr 0..1, roll, pitch, yaw -1..1 } plus edge-triggered actions.
 
 export const DEFAULT_PAD = {
@@ -10,41 +10,94 @@ export const DEFAULT_PAD = {
   reset: { kind: 'button', index: 3, thresh: 0.5 },    // Y / triangle
   view: { kind: 'button', index: 0, thresh: 0.5 },     // A / cross
   cal: {},                                             // axis -> [min, max]
-  deadband: 0.02,
+  deadband: 0.04, expo: 0.2, rumble: true,
 };
 export const PAD_PRESETS = {
   gamepad: { thr: { axis: 1, inv: true }, yaw: { axis: 0, inv: false }, pitch: { axis: 3, inv: true }, roll: { axis: 2, inv: false },
     arm: { kind: 'button', index: 5, thresh: 0.5 }, mode: { kind: 'button', index: 4, thresh: 0.5 } },
+  gamepad1: { thr: { axis: 3, inv: true }, yaw: { axis: 0, inv: false }, pitch: { axis: 1, inv: true }, roll: { axis: 2, inv: false },
+    arm: { kind: 'button', index: 5, thresh: 0.5 }, mode: { kind: 'button', index: 4, thresh: 0.5 } },
   radio: { thr: { axis: 2, inv: false }, yaw: { axis: 3, inv: false }, pitch: { axis: 1, inv: false }, roll: { axis: 0, inv: false },
     arm: { kind: 'axis', index: 4, thresh: 0.5 }, mode: { kind: 'axis', index: 5, thresh: 0.5 } },
 };
+// which channel each on-screen stick controls: [horizontal, vertical]
+export const STICK_MODES = {
+  1: { L: ['yaw', 'pitch'], R: ['roll', 'thr'] },
+  2: { L: ['yaw', 'thr'], R: ['roll', 'pitch'] },
+  3: { L: ['roll', 'pitch'], R: ['yaw', 'thr'] },
+  4: { L: ['roll', 'thr'], R: ['yaw', 'pitch'] },
+};
+export const DEFAULT_TOUCH = { stickMode: 2, size: 1, opacity: 1, tilt: false, tiltSens: 1, tiltInvP: false, tiltInvR: false, vibrate: true };
 
 export class Input {
   constructor(overlay) {
     this.cv = overlay; this.ctx = overlay.getContext('2d');
-    this.touch = { thr: 0, yaw: 0, roll: 0, pitch: 0 };
+    this.raw = { L: [0, -1], R: [0, 0] }; // touch stick positions -1..1
     this.keys = new Set(); this.kbThr = 0;
     this.out = { thr: 0, roll: 0, pitch: 0, yaw: 0, source: 'touch' };
     this.pad = JSON.parse(JSON.stringify(DEFAULT_PAD));
+    this.opt = { ...DEFAULT_TOUCH };
     this.padPrev = {}; this.actions = [];
     this.pointers = new Map();
     this.showSticks = true; this.enabled = false;
     this.lastPadActive = 0; this.lastTouch = 0; this.lastKey = 0;
-    this.centerThr = false; this.sens = 1; // Easy mode: throttle stick springs to centre (= hold altitude)
+    this.centerThr = false; this.sens = 1; this.easySteer = false; // Easy mode: throttle stick springs to centre (= hold altitude)
+    this.tilt = null; this.tiltZero = null;
     this.bind();
+    this.applyMode();
+  }
+  setTouchOptions(o) {
+    const prevMode = this.opt.stickMode;
+    Object.assign(this.opt, o || {});
+    if (this.opt.stickMode !== prevMode) this.applyMode();
+  }
+  applyMode() {
+    const m = STICK_MODES[this.opt.stickMode] || STICK_MODES[2];
+    this.map = m;
+    this.thrSide = m.L[1] === 'thr' ? 'L' : 'R';
+    const o = this.thrSide === 'L' ? 'R' : 'L';
+    this.raw[o] = [0, 0];
+    this.raw[this.thrSide] = [0, this.centerThr ? 0 : -1];
   }
   setCenterThrottle(on) {
     if (on === this.centerThr) return;
     this.centerThr = on;
-    if (on) { this.touch.thr = 0.5; this.kbThr = 0.5; } // leaving Easy keeps the stick mid (= hover on the throttle curve)
+    if (on) { this.raw[this.thrSide][1] = 0; this.kbThr = 0.5; } // leaving Easy keeps the stick mid (= hover on the throttle curve)
   }
   setPadConfig(cfg) { this.pad = Object.assign(JSON.parse(JSON.stringify(DEFAULT_PAD)), cfg || {}); }
   stickGeom() {
     const w = this.cv.clientWidth, h = this.cv.clientHeight;
-    const size = Math.min(190, Math.max(120, Math.min(w, h) * 0.4));
-    const m = Math.max(24, size * 0.25);
+    const size = Math.min(240, Math.max(100, Math.min(w, h) * 0.4 * (this.opt.size || 1)));
+    const m = Math.max(20, size * 0.22);
     const y = h - m - size / 2;
     return { size, L: [m + size / 2, y], R: [w - m - size / 2, y] };
+  }
+  // ---- phone tilt (DeviceOrientation). Must be enabled from a tap on iOS.
+  async enableTilt() {
+    try { // iOS asks for permission (must come from a tap); Android just works
+      if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
+        const r = await DeviceOrientationEvent.requestPermission(); if (r === 'denied') return false;
+      }
+    } catch (e) { /* no permission API or not from a tap: try listening anyway */ }
+    if (!this._tiltBound) {
+      this._tiltBound = true;
+      addEventListener('deviceorientation', e => { if (e.beta != null) this.tilt = { b: e.beta, g: e.gamma }; });
+    }
+    this.tiltZero = null;
+    return true;
+  }
+  recenterTilt() { this.tiltZero = this.tilt ? { ...this.tilt } : null; }
+  readTilt() {
+    if (!this.opt.tilt || !this.tilt) return null;
+    if (!this.tiltZero) this.recenterTilt();
+    const ang = (screen.orientation && screen.orientation.angle) || (typeof orientation === 'number' ? orientation : 0);
+    let db = this.tilt.b - this.tiltZero.b, dg = this.tilt.g - this.tiltZero.g;
+    if (dg > 90) dg -= 180; if (dg < -90) dg += 180;
+    let pitch, roll;
+    if (ang === 90) { roll = db; pitch = dg; } else if (ang === 270 || ang === -90) { roll = -db; pitch = -dg; } else { roll = dg; pitch = -db; }
+    const full = 28 / (this.opt.tiltSens || 1); // degrees of tilt for full stick
+    const shape = v => { v = Math.max(-1, Math.min(1, v / full)); return Math.abs(v) < 0.05 ? 0 : v; };
+    return { pitch: shape(pitch) * (this.opt.tiltInvP ? -1 : 1), roll: shape(roll) * (this.opt.tiltInvR ? -1 : 1) };
   }
   bind() {
     const cv = this.cv;
@@ -53,9 +106,9 @@ export class Input {
       if (!this.enabled) return;
       const [x, y] = pos(e); const g = this.stickGeom();
       const side = x < cv.clientWidth / 2 ? 'L' : 'R';
-      if (y < cv.clientHeight * 0.25) return; // top strip reserved for buttons
-      // right stick (and left in Easy mode) floats: wherever your thumb lands becomes the centre
-      const float = side === 'R' || this.centerThr;
+      if (y < cv.clientHeight * 0.2) return; // top strip reserved for buttons
+      // sticks float (your thumb lands = centre) except a throttle stick that holds its position
+      const float = side !== this.thrSide || this.centerThr;
       const p = { side, ox: g[side][0], oy: g[side][1] };
       if (float) { p.ox = Math.max(g.size / 2, Math.min(cv.clientWidth - g.size / 2, x)); p.oy = Math.max(g.size / 2, Math.min(cv.clientHeight - g.size / 2, y)); }
       this.pointers.set(e.pointerId, p);
@@ -70,7 +123,8 @@ export class Input {
     const up = e => {
       const p = this.pointers.get(e.pointerId); if (!p) return;
       this.pointers.delete(e.pointerId);
-      if (p.side === 'L') { this.touch.yaw = 0; if (this.centerThr) this.touch.thr = 0.5; } else { this.touch.roll = 0; this.touch.pitch = 0; }
+      const r = this.raw[p.side]; r[0] = 0;
+      if (p.side !== this.thrSide || this.centerThr) r[1] = 0; // throttle stays where you left it
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     addEventListener('keydown', e => {
@@ -81,7 +135,7 @@ export class Input {
         if (k === 'r') this.actions.push('reset');
         if (k === 'c' || k === 'v') this.actions.push('view');
         if (k === 'm') this.actions.push('mode');
-        if (k === 'escape') this.actions.push('menu');
+        if (k === 'escape' || k === 'p') this.actions.push('menu');
       }
       this.keys.add(k); this.lastKey = performance.now();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
@@ -91,16 +145,57 @@ export class Input {
   }
   moveStick(id, x, y) {
     const p = this.pointers.get(id), g = this.stickGeom(), half = g.size / 2 / (this.sens || 1);
-    const nx = Math.max(-1, Math.min(1, (x - p.ox) / half)), ny = Math.max(-1, Math.min(1, (p.oy - y) / half));
-    if (p.side === 'L') { this.touch.yaw = nx; this.touch.thr = (ny + 1) / 2; }
-    else { this.touch.roll = nx; this.touch.pitch = ny; }
+    let ny = Math.max(-1, Math.min(1, (p.oy - y) / half));
+    if (p.side === this.thrSide && !this.centerThr) ny = Math.max(-1, Math.min(1, (p.oy - y) / (g.size / 2))); // throttle: absolute
+    this.raw[p.side] = [Math.max(-1, Math.min(1, (x - p.ox) / half)), ny];
+  }
+  touchChannels() {
+    const c = {};
+    for (const side of ['L', 'R']) { const [h, v] = this.map[side]; c[h] = this.raw[side][0]; c[v] = this.raw[side][1]; }
+    c.thr = (c.thr + 1) / 2;
+    return c;
+  }
+  // ---- gamepad
+  rumble(strength = 0.6, ms = 220) {
+    const gp = this.gp; if (!gp || !this.pad.rumble) return;
+    try {
+      const a = gp.vibrationActuator;
+      if (a && a.playEffect) a.playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strength), weakMagnitude: Math.min(1, strength * 0.7) });
+      else if (gp.hapticActuators && gp.hapticActuators[0]) gp.hapticActuators[0].pulse(Math.min(1, strength), ms);
+    } catch (e) { }
+  }
+  // press-to-bind: next big stick movement / button press is assigned to `what`
+  startBind(what, isSwitch, cb) {
+    const gp = this.findPad();
+    if (!gp) { cb(null); return; }
+    this.binding = { what, isSwitch, cb, axes: gp.axes.slice(), buttons: gp.buttons.map(b => b.pressed), t: performance.now() };
+  }
+  cancelBind() { if (this.binding) { const b = this.binding; this.binding = null; b.cb(null); } }
+  findPad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of pads) if (p && p.connected && p.axes.length >= 2) return p;
+    return null;
+  }
+  checkBind(gp) {
+    const b = this.binding; if (!b) return;
+    if (performance.now() - b.t > 10000) { this.cancelBind(); return; }
+    if (b.isSwitch) {
+      const bi = gp.buttons.findIndex((x, i) => x.pressed && !b.buttons[i]);
+      if (bi >= 0) { this.binding = null; b.cb({ kind: 'button', index: bi, thresh: 0.5 }); return; }
+    }
+    let best = -1, bd = 0;
+    gp.axes.forEach((v, i) => { const d = v - b.axes[i]; if (Math.abs(d) > Math.abs(bd)) { bd = d; best = i; } });
+    if (best >= 0 && Math.abs(bd) > (b.isSwitch ? 0.8 : 0.55)) {
+      this.binding = null;
+      if (b.isSwitch) b.cb({ kind: 'axis', index: best, thresh: b.axes[best] + bd / 2, invSw: bd < 0 });
+      else b.cb({ axis: best, inv: bd < 0 }); // user was asked to push UP / RIGHT
+    }
   }
   readPad() {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    let gp = null;
-    for (const p of pads) if (p && p.connected && p.axes.length >= 2) { gp = p; break; }
+    const gp = this.findPad();
     this.gp = gp;
     if (!gp) return null;
+    if (this.binding) { this.checkBind(gp); return null; }
     const c = this.pad;
     const ax = (ch) => {
       const a = c[ch]; let v = gp.axes[a.axis] ?? 0;
@@ -110,15 +205,20 @@ export class Input {
       if (a.inv) v = -v;
       return v;
     };
-    const db = v => Math.abs(v) < c.deadband ? 0 : (v - Math.sign(v) * c.deadband) / (1 - c.deadband);
-    const r = { thr: (ax('thr') + 1) / 2, yaw: db(ax('yaw')), pitch: db(ax('pitch')), roll: db(ax('roll')) };
+    const dbz = c.deadband ?? 0.04, ex = c.expo ?? 0;
+    const shape = v => { v = Math.abs(v) < dbz ? 0 : (v - Math.sign(v) * dbz) / (1 - dbz); return v * (1 - ex) + v * v * v * ex; };
+    const r = { thr: (ax('thr') + 1) / 2, yaw: shape(ax('yaw')), pitch: shape(ax('pitch')), roll: shape(ax('roll')) };
     const sw = (s) => {
       if (!s) return false;
       if (s.kind === 'button') return !!(gp.buttons[s.index] && gp.buttons[s.index].pressed);
-      return (gp.axes[s.index] ?? -1) > s.thresh;
+      const v = gp.axes[s.index] ?? -1;
+      return s.invSw ? v < s.thresh : v > s.thresh;
     };
     r.armSw = sw(c.arm); r.modeSw = sw(c.mode);
     for (const name of ['reset', 'view']) { const v = sw(c[name]); if (v && !this.padPrev[name]) this.actions.push(name); this.padPrev[name] = v; }
+    if (gp.mapping === 'standard') { // Start = pause, Select = camera
+      const st = !!(gp.buttons[9] && gp.buttons[9].pressed); if (st && !this.padPrev.start) this.actions.push('menu'); this.padPrev.start = st;
+    }
     // detect activity so we know which device is in use
     const sig = gp.axes.map(a => a.toFixed(2)).join() + gp.buttons.map(b => b.pressed ? 1 : 0).join();
     if (sig !== this.padSig) { this.padSig = sig; this.lastPadActive = performance.now(); }
@@ -136,9 +236,10 @@ export class Input {
     }
     const kb = { thr: this.kbThr, yaw: (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), pitch: (k.has('arrowup') ? 1 : 0) - (k.has('arrowdown') ? 1 : 0), roll: (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0) };
     const latest = Math.max(this.lastTouch, this.lastKey, pad ? this.lastPadActive : 0);
-    let src = 'touch', o = this.touch;
+    let src = 'touch', o = this.touchChannels();
     if (pad && latest === this.lastPadActive && this.lastPadActive > 0) { src = 'pad'; o = pad; }
     else if (latest === this.lastKey && this.lastKey > 0) { src = 'keys'; o = kb; }
+    else { const t = this.readTilt(); if (t) { o.pitch = t.pitch; o.roll = t.roll; } }
     this.out = { thr: o.thr, yaw: o.yaw, pitch: o.pitch, roll: o.roll, source: src, armSw: pad ? pad.armSw : undefined, modeSw: pad ? pad.modeSw : undefined };
     if (src !== 'keys' && !this.centerThr) this.kbThr = this.out.thr;
     return this.out;
@@ -149,21 +250,29 @@ export class Input {
     const w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    if (!this.showSticks || this.out.source === 'pad') return;
-    const g = this.stickGeom(), half = g.size / 2;
-    const st = this.out;
-    const drawStick = (c, sx, sy, label) => {
+    if (!this.showSticks || this.out.source === 'pad' || this.out.source === 'keys') return;
+    const g = this.stickGeom(), half = g.size / 2, op = this.opt.opacity ?? 1;
+    const easy = this.centerThr;
+    const name = ch => easy ? { thr: 'UP·DOWN', yaw: 'TURN', pitch: 'FORWARD', roll: this.easySteer ? 'TURN' : 'SIDEWAYS' }[ch] : ch.toUpperCase();
+    const tiltOn = this.opt.tilt && this.tilt;
+    const drawStick = (side, c) => {
+      const [hc, vc] = this.map[side];
+      const tiltSide = tiltOn && hc !== 'yaw' && vc !== 'thr' ? true : false;
+      ctx.globalAlpha = op * (tiltSide ? 0.35 : 1);
       ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2; ctx.fillStyle = 'rgba(0,0,0,0.18)';
       ctx.beginPath(); ctx.roundRect(c[0] - half, c[1] - half, g.size, g.size, 18); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(c[0] - half, c[1]); ctx.lineTo(c[0] + half, c[1]); ctx.moveTo(c[0], c[1] - half); ctx.lineTo(c[0], c[1] + half);
       ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.stroke();
+      const sx = hc === 'thr' ? this.out.thr * 2 - 1 : this.out[hc], sy = vc === 'thr' ? this.out.thr * 2 - 1 : this.out[vc];
       const x = c[0] + sx * half, y = c[1] - sy * half;
       ctx.beginPath(); ctx.arc(x, y, g.size * 0.16, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(label, c[0], c[1] + half + 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '11px system-ui'; ctx.textAlign = 'center';
+      const label = tiltSide ? 'TILT PHONE' : `${name(vc)} / ${name(hc)}`.replace('TURN / TURN', 'TURN');
+      ctx.fillText(label, c[0], c[1] + half + 14);
+      ctx.globalAlpha = 1;
     };
     const at = { L: g.L, R: g.R };
     for (const p of this.pointers.values()) at[p.side] = [p.ox, p.oy];
-    drawStick(at.L, st.yaw, st.thr * 2 - 1, this.centerThr ? 'UP·DOWN / TURN' : 'THROTTLE / YAW');
-    drawStick(at.R, st.roll, st.pitch, this.centerThr ? 'MOVE' : 'PITCH / ROLL');
+    drawStick('L', at.L); drawStick('R', at.R);
   }
 }

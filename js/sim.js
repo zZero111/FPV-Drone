@@ -1,6 +1,6 @@
 // FPV quadcopter physics + flight controller. No rendering code here.
 // Units SI. Body frame: +x right, +y up (thrust axis), -z forward (nose). World: +y up.
-import { PART_LISTS } from './parts.js';
+import { PART_LISTS, EXTRAS } from './parts.js';
 
 export const G = 9.81, RHO = 1.225, IN = 0.0254;
 export const PHYS_HZ = 500;
@@ -52,16 +52,18 @@ export function deriveSpec(build) {
   const f = P.frame, mo = P.motor, pr = P.prop, esc = P.esc, bat = P.battery, cam = P.camera;
   const W = f.wheelbase / 1000;                         // m, diagonal motor-motor
   const armLen = W / 2;
-  const a = f.armAngle * Math.PI / 180;
-  const mx = armLen * Math.sin(a), mz = armLen * Math.cos(a);
+  const af = (f.frontAngle || f.armAngle) * Math.PI / 180, ar = (f.rearAngle || f.armAngle) * Math.PI / 180;
+  const mx = armLen * Math.sin(af), mz = armLen * Math.cos(af), rx = armLen * Math.sin(ar), rz = armLen * Math.cos(ar);
+  const ex = build.extras || {};
   const ductMass = 0; // frame mass already includes ducts
   const batMass = bat.cap * bat.cells * (bat.chem === 'liion' ? 0.0165 : 0.0275) + 0.6 * bat.cells;
-  const motorUnit = (mo.mass + pr.mass + ductMass) / 1000;
+  const guardMass = ex.guards && !f.ducted ? 1.3 * pr.dia : 0;
+  const motorUnit = (mo.mass + pr.mass + ductMass + guardMass) / 1000;
   const masses = [];
   // motors (FR, FL, RR, RL). dir +1 = CW viewed from top (props-in Betaflight default)
   const motors = [
     { pos: [mx, 0, -mz], dir: -1 }, { pos: [-mx, 0, -mz], dir: 1 },
-    { pos: [mx, 0, mz], dir: 1 }, { pos: [-mx, 0, mz], dir: -1 },
+    { pos: [rx, 0, rz], dir: 1 }, { pos: [-rx, 0, rz], dir: -1 },
   ];
   if (build.propsOut) motors.forEach(m => m.dir = -m.dir);
   for (const m of motors) masses.push({ m: motorUnit, p: [m.pos[0], 0.008, m.pos[2]] });
@@ -77,11 +79,17 @@ export function deriveSpec(build) {
   masses.push({ m: cam.mass / 1000, p: [0, 0.014, camZ] });
   const extra = Math.max(1, W * 45 - 2); // screws, wires, receiver, straps, antenna (g)
   masses.push({ m: extra / 1000, p: [0, 0.006, 0] });
+  if (ex.leds) masses.push({ m: EXTRAS.leds.mass / 1000, p: [0, -0.004, 0] });
+  if (ex.buzzer) masses.push({ m: EXTRAS.buzzer.mass / 1000, p: [0, 0.005, 0] });
+  if (ex.gps) masses.push({ m: EXTRAS.gps.mass / 1000, p: [0, 0.03, W * f.plate * 0.7] });
+  if (ex.cam2) masses.push({ m: EXTRAS.cam2.mass / 1000, p: [0, 0.05, -W * f.plate * 0.3] });
 
   { // slide the battery fore/aft to balance the quad, like a pilot would
     const bi = masses.findIndex(e => e.box && e.box[0] === bw);
-    let mz = 0; masses.forEach((e, i) => { if (i !== bi) mz += e.m * e.p[2]; });
-    const bz = clamp(-mz / masses[bi].m, -bl * 0.35, bl * 0.35);
+    // balance point = centre of the four motors (matters for asymmetric frames like a deadcat)
+    const zc = motors.reduce((t, m) => t + m.pos[2], 0) / 4;
+    let mz = 0, mo = 0; masses.forEach((e, i) => { if (i !== bi) { mz += e.m * e.p[2]; mo += e.m; } });
+    const bz = clamp((zc * (mo + masses[bi].m) - mz) / masses[bi].m, -bl * 0.6, bl * 0.6);
     masses[bi].p[2] = bz; var batZ = bz;
   }
   let M = 0; const cg = [0, 0, 0];
@@ -101,6 +109,7 @@ export function deriveSpec(build) {
   const rCell = 156 / (bat.cap * Math.sqrt(bat.C)) * (bat.chem === 'liion' ? 1.6 : 1);
   const scale = W / 0.225;
   const ductDrag = f.ducted ? 1.7 : 1;
+  const gd = ex.guards && !f.ducted ? EXTRAS.guards.drag : 1;
   const cdA = [0.0075 * scale * scale * ductDrag + bh * bl, 0.022 * scale * scale * (f.ducted ? 1.4 : 1) + bw * bl, 0.0055 * scale * scale * ductDrag + bw * bh * 1.1];
   // contact points (relative to CG): motor tips, prop tips, under-belly, battery top, camera nose
   const pts = [];
@@ -122,9 +131,9 @@ export function deriveSpec(build) {
     D, R, ct: cf.ct, cq: cf.cq, jmax: cf.jmax, Jrot,
     kvRad, kt, rm: mo.rm, i0: mo.i0, motorMaxA: mo.maxA,
     escMaxA: esc.maxA, cells: bat.cells, capAh, rCell, battC: bat.C, chem: bat.chem,
-    cdA, hDrag: 1.25e-3 * D * D, ducted: f.ducted, durability: f.durability,
+    cdA: cdA.map(v => v * gd), hDrag: 1.25e-3 * D * D, ducted: f.ducted, durability: f.durability * (ex.guards ? EXTRAS.guards.tough : 1), baseDurability: f.durability * (ex.guards ? EXTRAS.guards.tough : 1), extras: ex,
     cam: { pos: [0 - cg[0], 0.016 - cg[1], camZ - 0.01 - cg[2]], tilt: (build.camTilt ?? 25) * Math.PI / 180 },
-    batBox: [bw, bh, bl, batY, batZ], wheelbase: W, armXZ: [mx, mz],
+    batBox: [bw, bh, bl, batY, batZ], wheelbase: W, armXZ: [mx, mz], standH: Math.max(0.006, W * 0.09),
   };
   spec.stats = computeStats(spec);
   return spec;
