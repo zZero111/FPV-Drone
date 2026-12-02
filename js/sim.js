@@ -388,7 +388,7 @@ export class Quad {
     let st = (clamp(x, 0, 1) - 0.5) * 2;
     // wide centre zone + gentle curve, so brushing the stick while steering doesn't make you climb
     st = Math.abs(st) < 0.15 ? 0 : Math.sign(st) * Math.pow((Math.abs(st) - 0.15) / 0.85, 1.6);
-    let vzDes = st > 0 ? st * 6 : st * 4;
+    let vzDes = st > 0 ? st * 10 : st * 6; // full stick: climb 10 m/s, sink 6 m/s
     // stick centred: lock the current height and hold it (corrects sag when flying fast)
     if (st === 0) { if (this.zRef == null) this.zRef = this.p[1]; vzDes = clamp(1.8 * (this.zRef - this.p[1]), -2, 2); }
     else this.zRef = null;

@@ -1188,7 +1188,7 @@ function updateOSD(o) {
     const rel = Math.atan2(dx, -dz) - Math.atan2(fw[0], -fw[2]);
     home = `<br><span style="display:inline-block;transform:rotate(${rel}rad)">⬆</span> HOME ${Math.hypot(dx, dz).toFixed(0)}m<br>SATS 14`;
   }
-  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>AGL ${(quad.agl ?? quad.p[1]).toFixed(1)} m<br>THR ${(o.thr * 100).toFixed(0)}%${home}`;
+  $('#osdTel').innerHTML = `${spd.toFixed(0)} km/h<br>AGL ${(quad.agl ?? quad.p[1]).toFixed(1)} m<br>THR ${Math.round((quad.cmd[0] + quad.cmd[1] + quad.cmd[2] + quad.cmd[3]) / 4 * 100)}%${quad.heightHold && quad.armed ? `<br>${quad.v[1] >= 0 ? '▲' : '▼'} ${Math.abs(quad.v[1]).toFixed(1)} m/s` : ''}${home}`;
   const warn = [];
   if (quad.crashed) warn.push(quad.crashMsg);
   if (quad.dead.some(d => d)) warn.push('MOTOR FAILURE');

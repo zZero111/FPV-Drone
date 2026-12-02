@@ -278,14 +278,14 @@ export class Input {
     const K = this.kbm, full = k.has('shift'), fine = k.has('control');
     const str = full ? 1 : fine ? 0.3 : (K.strength ?? 0.6);
     const ramp = Math.max(0.02, K.ramp ?? 0.35), S = this.kbS;
-    const ease = (name, dir) => {
-      const target = dir * str, back = target === 0 || Math.sign(target) !== Math.sign(S[name]);
+    const ease = (name, dir, strength = str) => {
+      const target = dir * strength, back = target === 0 || Math.sign(target) !== Math.sign(S[name]);
       const rate = 1 / (back ? ramp * 0.6 : ramp);
       S[name] += Math.max(-rate * dt, Math.min(rate * dt, target - S[name]));
       return S[name];
     };
     const ex = K.expo ?? 0.35, curve = v => v * (1 - ex) + v * v * v * ex;
-    const kThr = ease('thr', (k.has('w') ? 1 : 0) - (k.has('s') ? 1 : 0));
+    const kThr = ease('thr', (k.has('w') ? 1 : 0) - (k.has('s') ? 1 : 0), 1); // throttle keys always reach 100% (strength is for tilt/turn)
     if (this.centerThr) this.kbThr = 0.5 + 0.5 * kThr;
     else {
       if (k.has('w')) this.kbThr = Math.min(1, this.kbThr + dt * 0.6);
