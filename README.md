@@ -4,6 +4,9 @@ Build an FPV quad from real-style parts, see its weight, thrust-to-weight, hover
 
 - **4 maps**: Valley (race field, bando & factory, hills, mountain, river, power lines), City (skyscrapers, parking garage, crane, skybridge, street circuit), Coast (beach, pier, sea stacks and arch, lighthouse cliffs, river gorge) and Stadium (pro race stadium + skatepark).
 - **Game modes**: Race (12 tracks with medal times and a best-lap ghost), Freestyle (trick scoring: flips, rolls, power loops, dives, proximity, named gaps, combos), Challenges (ring courses, tower/cliff dives, gap hunts, trick attacks, precision landings, with gold/silver/bronze medals) and Free fly.
+- **Online multiplayer** (up to 8 pilots): host a room and share the 5-letter code or invite link. Everyone sees each other's own builds with name tags; the host picks map / mode / track and can start head-to-head races (1-5 laps, synced countdown, live positions, results) or timed freestyle battles. Text chat included. Uses WebRTC peer-to-peer via PeerJS (its free public broker introduces players; no game server needed). To use your own PeerJS server add `?peerhost=HOST&peerport=PORT&peerpath=/` to the URL.
+- **Drone mechanics**: chipped/bent props from knocks (less thrust, vibration), motor heating with power loss when overheated, ESC burn-outs, battery sag, prop wash, turtle mode, in-flight camera tilt (`[` / `]`).
+- **Freestyle**: 18 tricks incl. split-S, juicy flick, Mac twist, barrel roll, orbit, inverted hang, rocket, perch landings and multiplayer formation flight; repeating a trick in a combo is worth half. Moving traffic in the City.
 - **Replays** of the last 60 seconds with chase, FPV, orbit and tripod cameras; **goggle video looks** (Digital HD, Analog with static and range breakup) with speed blur.
 - Gates: square, hoops, flag pairs, dive and hanging gates; a marker / edge arrow always points to the next gate.
 - **Easy controls**: Easy mode (default) self-levels, holds height and brakes when you let go. Push up to take off, no arming needed. One-stick steering (right stick: up = forward, left/right = turn), floating touch sticks with adjustable sensitivity, and auto-respawn at the last gate after a crash.
@@ -13,6 +16,6 @@ Build an FPV quad from real-style parts, see its weight, thrust-to-weight, hover
 - **Physics** (500 Hz): DC motor model (KV, resistance, rotor inertia), prop thrust/torque with advance ratio (pitch speed limits top speed), battery sag and capacity, rotor and body drag, ground effect, prop wash / vortex ring, wind and gusts, gyroscopic and motor reaction torques, rigid-body collisions and crashes, ESC overheating.
 - **Flight controller**: Betaflight-style Actual rates, PID + feedforward, air mode, Acro / Angle / Horizon modes, tunable in the Tune tab.
 - **Controls**: rate profiles + low/high rates button, turtle mode, Angle-mode throttle assist, touch sticks, keyboard, or a gamepad / RC radio in USB joystick mode (mappable, with calibration).
-- Uses a vendored copy of three.js (MIT, `lib/`).
+- Uses vendored copies of three.js and PeerJS (both MIT, `lib/`).
 
 Run locally with any static server, e.g. `python3 -m http.server`, then open http://localhost:8000. Or enable GitHub Pages (Settings → Pages → deploy from branch).

@@ -155,6 +155,9 @@ export class Input {
         if (k === 'm') this.actions.push('mode');
         if (k === 'escape' || k === 'p') this.actions.push('menu');
         if (k === 'l') this.actions.push('rates');
+        if (k === ']') this.actions.push('camup');
+        if (k === '[') this.actions.push('camdown');
+        if (k === 'enter') this.actions.push('chat');
       }
       this.keys.add(k); this.lastKey = performance.now();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();

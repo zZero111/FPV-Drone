@@ -243,7 +243,8 @@ export class Quad {
     this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.q = qFromAxisAngle(0, 1, 0, yaw || 0);
     this.mw = [0, 0, 0, 0]; this.mT = [0, 0, 0, 0]; this.mI = [0, 0, 0, 0]; this.cmd = [0, 0, 0, 0];
-    this.escHeat = [0, 0, 0, 0]; this.escIf = [0, 0, 0, 0]; this.failMsg = ''; this.dead = [false, false, false, false];
+    this.escHeat = [0, 0, 0, 0]; this.escIf = [0, 0, 0, 0]; this.failMsg = '';
+    this.propDmg = [0, 0, 0, 0]; this.motorTemp = [25, 25, 25, 25]; this.hitMotor = -1; this.dead = [false, false, false, false];
     this.soc = 1; this.mAh = 0; this.Ibatt = 0; this.vbatt = s.cells * 4.2; this.vMin = this.vbatt;
     this.armed = false; this.crashed = false; this.crashMsg = ''; this.mode = this.mode || 'acro';
     this.iTerm = [0, 0, 0]; this.gyroF = [0, 0, 0]; this.prevRate = [0, 0, 0]; this.prevGyro = [0, 0, 0]; this.dF = [0, 0, 0];
@@ -285,7 +286,8 @@ export class Quad {
       yIn = clamp(yIn + rIn * 0.9, -1, 1); rIn *= 0.3;
     }
     // gyro (body rates) with noise + low pass
-    const vib = (0.002 + 0.02 * (this.mw[0] + this.mw[1] + this.mw[2] + this.mw[3]) / (4 * s.cells * 4.2 * s.kvRad + 1)) ;
+    const pd = this.propDmg ? Math.max(...this.propDmg) : 0;
+    const vib = pd * 0.6 + (0.002 + 0.02 * (this.mw[0] + this.mw[1] + this.mw[2] + this.mw[3]) / (4 * s.cells * 4.2 * s.kvRad + 1)) ;
     const fc = t.gyroLpf || 150, alpha = 1 - Math.exp(-2 * Math.PI * fc * dt);
     for (let i = 0; i < 3; i++) this.gyroF[i] += alpha * (this.w[i] + this.rand() * vib - this.gyroF[i]);
     // desired rates (body). Stick forward pitch -> nose down -> negative x rotation.
@@ -416,11 +418,13 @@ export class Quad {
       const n = om / (2 * Math.PI);
       const pt = propThrust(s, n, vy);
       let thrust = pt.T, Q = pt.Q;
+      const dmg = this.propDmg[k];
+      if (dmg > 0) { thrust *= 1 - 0.45 * dmg; Q *= 1 + 0.25 * dmg; }
       // ground effect (Cheeseman-Bennett)
       const h = Math.max(height, s.R * 0.6);
       const ge = 1 / (1 - Math.min(0.3, (s.R / (4 * h)) ** 2));
       thrust *= ge;
-      const V = this.cmd[k] * this.vbatt;
+      const V = this.cmd[k] * this.vbatt * (this.motorTemp[k] > 110 ? Math.max(0.6, 1 - (this.motorTemp[k] - 110) * 0.006) : 1);
       let I = (V - om / s.kvRad) / s.rm;
       const Imin = -0.35 * s.motorMaxA, Imax = 2.2 * s.escMaxA;
       if (I > Imax) {
@@ -442,6 +446,9 @@ export class Quad {
       this.mw[k] = om; this.mT[k] = thrust; this.mI[k] = I;
       totalW += om;
       Ib += I * this.cmd[k];
+      // motor temperature (°C): I²R heating vs. prop-wash cooling
+      { const P = I * I * s.rm * 1.6, cool = (this.motorTemp[k] - 25) * (0.05 + 0.0004 * om);
+        this.motorTemp[k] += (P - cool) * dt / Math.max(3, s.parts.motor.mass * 0.45); }
       // ESC thermal
       this.escIf[k] += (I - this.escIf[k]) * Math.min(1, dt * 1.5);
       const ld = this.escIf[k] / s.escMaxA;
@@ -477,6 +484,10 @@ export class Quad {
       F[1] *= 1 - 0.25 * this.vrs;
       const L = s.wheelbase * 0.18;
       T[0] += this.rand() * amp * L; T[2] += this.rand() * amp * L; T[1] += this.rand() * amp * L * 0.2;
+    }
+    // bent props shake the whole quad (jello)
+    if (this.propDmg[0] + this.propDmg[1] + this.propDmg[2] + this.propDmg[3] > 0.05) {
+      for (let k = 0; k < 4; k++) { const a = this.propDmg[k] * this.mT[k] * s.wheelbase * 0.15; T[0] += this.rand() * a; T[2] += this.rand() * a; }
     }
     // turtle mode (flip over after landing upside down)
     if (this.turtle && !this.crashed && this.grounded) {
@@ -522,7 +533,7 @@ export class Quad {
   collide(world, dt) {
     const s = this.spec, I = s.inertia;
     const pw = [0, 0, 0], rw = [0, 0, 0], tmp = [0, 0, 0];
-    let push = [0, 0, 0], touching = false, impact = 0;
+    let push = [0, 0, 0], touching = false, impact = 0, hitPt = null;
     const cols = world.nearby;
     for (let c = 0; c < s.contacts.length; c++) {
       const rb = s.contacts[c];
@@ -548,7 +559,7 @@ export class Quad {
       const corr = Math.max(0, best.d - 0.0005) * 0.6;
       for (let i = 0; i < 3; i++) { const cv = n[i] * corr; if (Math.abs(cv) > Math.abs(push[i])) push[i] = cv; }
       if (vn >= 0) continue;
-      impact = Math.max(impact, -vn);
+      if (-vn > impact) { impact = -vn; hitPt = rb; }
       // effective mass along n
       const nb = qRotInv(this.q, n[0], n[1], n[2], [0, 0, 0]);
       const effInv = (dir) => {
@@ -578,6 +589,11 @@ export class Quad {
     const crashV = 6.5 * s.durability;
     if (impact > crashV && !this.crashed) {
       this.crashed = true; this.armed = false; this.crashMsg = `CRASH ${impact.toFixed(1)} m/s`;
+    } else if (impact > crashV * 0.35 && hitPt && this.armed && this.realDamage !== false) {
+      // a knock that you fly away from: the prop nearest the hit gets chipped / bent
+      let kBest = 0, dBest = Infinity;
+      s.motors.forEach((m, k) => { const d = Math.hypot(m.pos[0] - hitPt[0], m.pos[2] - hitPt[2]); if (d < dBest) { dBest = d; kBest = k; } });
+      if (dBest < s.R * 1.6) { this.propDmg[kBest] = Math.min(1, this.propDmg[kBest] + (impact / crashV) * 0.6); this.hitMotor = kBest; this.propHit = true; }
     }
     if (touching) {
       // spinning props touching something get slowed

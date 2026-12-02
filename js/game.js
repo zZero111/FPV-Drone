@@ -29,15 +29,39 @@ export function crossed(g, a, b, twoWay) {
 }
 
 // ---------------------------------------------------------------- freestyle tricks
+export const TRICK_GUIDE = [
+  ['Front / back flip', 250, 'Full 360° pitch rotation in the air (Acro).'],
+  ['Roll left / right', 200, 'Full 360° roll.'],
+  ['Barrel roll', 300, 'A roll while moving fast (over 10 m/s).'],
+  ['Power loop', 600, 'A flip that climbs and comes back down around something: big loop, 4 m+ tall, with speed.'],
+  ['Mac twist', 450, 'A flip with a 180°+ yaw spin mixed in.'],
+  ['Twister', 300, 'A flip and a roll at the same time.'],
+  ['Split-S', 400, 'Half roll to inverted, then pull through half a flip diving down.'],
+  ['Juicy flick', 250, 'Flick 150°+ over and straight back, inside a second.'],
+  ['Yaw spin / inverted yaw spin', 120, 'Full 360° yaw. Inverted pays almost 3× more.'],
+  ['Inverted hang', '150/s', 'Hang upside down in the air for more than 0.8 s.'],
+  ['Orbit', 350, 'Circle a full 360° while yawing into the turn.'],
+  ['Dive', '15/m', 'Drop 12 m+ quickly and pull out safely.'],
+  ['Rocket', 200, 'Punch straight up 20 m+ at full speed.'],
+  ['Proximity', 'up to 800', 'Fly fast within 1.6 m of anything solid.'],
+  ['Named gaps', '250-500', 'Thread the gaps on each map (silos, skybridge, under the pier, tunnels…).'],
+  ['Perch landing', '400+', 'Land softly on top of something 2 m+ off the ground.'],
+  ['Smooth landing', 60, 'Touch down gently after a flight.'],
+  ['Formation flight', 300, 'Multiplayer: fly fast right next to a friend for a second.'],
+];
 export class TrickScorer {
   constructor() { this.reset(); }
   reset() {
     this.total = 0; this.combo = []; this.comboPts = 0; this.comboT = 0;
     this.rp = 0; this.rr = 0; this.ry = 0; this.calm = 0; this.loopY = [1e9, -1e9]; this.loopT = 0;
     this.diveTop = null; this.prox = 0; this.proxBank = 0; this.gapCool = {}; this.events = []; this.air = 0;
+    this.inv = 0; this.flick = null; this.halfRollT = -9; this.hdg = null; this.orbit = 0; this.climb0 = null; this.form = 0; this.formCool = 0; this.t = 0;
   }
   add(name, pts) {
-    this.combo.push(name); this.comboPts += pts; this.comboT = 3;
+    const base = name.startsWith('Dive') ? 'Dive' : name.startsWith('GAP') ? name : name.replace(/ \d.*$/, '');
+    const reps = this.combo.filter(n => n === base).length;
+    if (reps) pts = Math.round(pts * Math.pow(0.5, reps)); // variety pays: repeats in a combo are worth half each time
+    this.combo.push(base); this.comboPts += pts; this.comboT = 3;
     this.events.push({ name, pts, t: performance.now() });
     if (this.events.length > 6) this.events.shift();
   }
@@ -45,7 +69,8 @@ export class TrickScorer {
   bank() { if (this.combo.length) { this.total += Math.round(this.comboPts * this.mult); this.lastBank = { pts: Math.round(this.comboPts * this.mult), n: this.combo.length, t: performance.now() }; } this.combo = []; this.comboPts = 0; }
   bail() { if (this.combo.length) this.lastBail = { pts: Math.round(this.comboPts * this.mult), t: performance.now() }; this.combo = []; this.comboPts = 0; }
   // call every frame while flying
-  update(q, world, dt, prevP) {
+  update(q, world, dt, prevP, others) {
+    this.t += dt;
     if (q.crashed) { this.bail(); this.rp = this.rr = this.ry = 0; return; }
     const airborne = q.armed && !q.contactNow && (q.agl ?? 2) > 0.6;
     this.air = airborne ? this.air + dt : 0;
@@ -56,17 +81,57 @@ export class TrickScorer {
     if (busy) { this.loopY[0] = Math.min(this.loopY[0], q.p[1]); this.loopY[1] = Math.max(this.loopY[1], q.p[1]); }
     const FULL = Math.PI * 2 - 0.35;
     // pitch rotations: flips / power loops
+    const upNow = qRot(q.q, 0, 1, 0, [0, 0, 0])[1];
+    // split-S: half roll to inverted, then half a flip downwards
+    if (Math.abs(this.rr) > 2.6 && this.t - this.halfRollT > 2) { this.halfRollT = this.t; this.splitY = q.p[1]; }
+    if (Math.abs(this.rp) > 2.6 && this.t - this.halfRollT < 1.6 && this.splitY - q.p[1] > 3 && upNow > 0.3) {
+      this.add('Split-S', 400); this.rp = 0; this.rr = 0; this.halfRollT = -9;
+    }
+    // juicy flick: 150°+ over and straight back
+    if (!this.flick && Math.abs(this.rp) > 2.6 && Math.abs(this.rp) < FULL - 0.5) this.flick = { t: this.t, s: Math.sign(this.rp) };
+    if (this.flick) {
+      if (this.t - this.flick.t > 1.1 || Math.abs(this.rp) > FULL - 0.3) this.flick = null;
+      else if (Math.abs(this.rp) < 0.5) { this.add('Juicy flick', 250); this.flick = null; this.rp = 0; }
+    }
     if (Math.abs(this.rp) > FULL) {
       const forward = this.rp < 0; // negative x rotation = nose down = front flip
       if (this.loopY[1] - this.loopY[0] > 4 && speed > 6) this.add('Power loop', 600);
+      else if (Math.abs(this.ry) > 2.5) { this.add('Mac twist', 450); this.ry = 0; }
       else this.add(forward ? 'Front flip' : 'Back flip', 250);
-      this.rp -= Math.sign(this.rp) * Math.PI * 2; this.loopY = [q.p[1], q.p[1]];
+      this.rp -= Math.sign(this.rp) * Math.PI * 2; this.loopY = [q.p[1], q.p[1]]; this.flick = null;
       if (Math.abs(this.rr) > Math.PI) { this.add('Twister', 300); this.rr = 0; }
     }
-    if (Math.abs(this.rr) > FULL) { this.add(this.rr < 0 ? 'Roll right' : 'Roll left', 200); this.rr -= Math.sign(this.rr) * Math.PI * 2; }
+    if (Math.abs(this.rr) > FULL) { this.add(speed > 10 ? 'Barrel roll' : this.rr < 0 ? 'Roll right' : 'Roll left', speed > 10 ? 300 : 200); this.rr -= Math.sign(this.rr) * Math.PI * 2; }
     if (Math.abs(this.ry) > FULL) {
       const up = qRot(q.q, 0, 1, 0, [0, 0, 0])[1];
       this.add(up < -0.3 ? 'Inverted yaw spin' : 'Yaw spin', up < -0.3 ? 350 : 120); this.ry -= Math.sign(this.ry) * Math.PI * 2;
+    }
+    // inverted hang
+    if (airborne && upNow < -0.75) this.inv += dt;
+    else { if (this.inv > 0.8) this.add(`Inverted hang ${this.inv.toFixed(1)}s`, Math.round(150 * this.inv)); this.inv = 0; }
+    // orbit: velocity heading turns a full circle while yawing the same way
+    const hs = Math.hypot(q.v[0], q.v[2]);
+    if (airborne && hs > 4 && Math.abs(w[1]) > 0.35) {
+      const h = Math.atan2(q.v[0], q.v[2]);
+      if (this.hdg != null) { let d = h - this.hdg; d = Math.atan2(Math.sin(d), Math.cos(d)); if (this.orbit === 0 || Math.sign(d) === Math.sign(this.orbit)) this.orbit += d; else this.orbit = d; } // keep turning the same way
+      this.hdg = h;
+      if (Math.abs(this.orbit) > Math.PI * 2) { this.add('Orbit', 350); this.orbit = 0; }
+    } else { this.hdg = null; this.orbit *= 0.95; }
+    // rocket: straight up, fast
+    if (airborne && q.v[1] > 14) { if (this.climb0 == null) this.climb0 = q.p[1]; if (q.p[1] - this.climb0 > 20) { this.add('Rocket', 200); this.climb0 = 1e9; } }
+    else if (q.v[1] < 5) this.climb0 = null;
+    // landings
+    if (this.wasAir > 1 && q.contactNow && !airborne) {
+      const sp = Math.hypot(...q.v), surf = q.p[1] - world.height(q.p[0], q.p[2]);
+      if (sp < 1.8 && upNow > 0.85) { if (surf > 2) this.add(`Perch landing ${surf.toFixed(0)}m`, 400 + Math.round(10 * surf)); else this.add('Smooth landing', 60); }
+    }
+    this.wasAir = airborne ? (this.wasAir || 0) + dt : (q.contactNow ? 0 : this.wasAir);
+    // formation flight with friends (multiplayer)
+    this.formCool -= dt;
+    if (others && airborne && speed > 8 && this.formCool <= 0) {
+      const close = others.some(o => Math.hypot(o[0] - q.p[0], o[1] - q.p[1], o[2] - q.p[2]) < 3.5);
+      this.form = close ? this.form + dt : 0;
+      if (this.form > 1) { this.add('Formation flight', 300); this.form = 0; this.formCool = 3; }
     }
     if (this.calm > 0.6) { this.rp *= 0.9; this.rr *= 0.9; this.ry *= 0.95; this.loopY = [q.p[1], q.p[1]]; }
     // dives: big drop with speed, pulled out safely

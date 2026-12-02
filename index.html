@@ -158,6 +158,25 @@ body.replaying #fly, body.replaying #osd, body.replaying #sticks, body.replaying
 #chalResult { position: fixed; inset: 0; z-index: 25; display: none; align-items: center; justify-content: center; background: rgba(8,10,14,.6); }
 #chalResult.on { display: flex; }
 #chalResult h2 { font-size: 26px; }
+#header .hdrbtn { margin-left: auto; border-radius: 999px; padding: 8px 14px; font-weight: 700; }
+#header #flyBtn { margin-left: 8px; }
+#mpCard, #mpResults { position: fixed; inset: 0; z-index: 28; display: none; align-items: center; justify-content: center; background: rgba(8,10,14,.7); }
+#mpCard.on, #mpResults.on { display: flex; }
+#mpRoom { display: none; }
+#mpStatus { margin: 8px 0; font-size: 13px; color: var(--muted); } #mpStatus.ok { color: var(--good); } #mpStatus.err { color: #ffb3b3; } #mpStatus.busy { color: var(--warn); }
+.codebox { display: flex; align-items: center; gap: 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.codebox b { font: 800 26px ui-monospace, monospace; letter-spacing: 4px; color: var(--accent); flex: 1; }
+#mpPlayers { display: grid; gap: 4px; font-size: 14px; }
+#mpChatLog { height: 110px; overflow-y: auto; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; font-size: 13px; }
+#mpBoard { position: fixed; left: calc(14px + env(safe-area-inset-left)); top: 200px; display: none; pointer-events: none; font: 700 12px ui-monospace, monospace; color: #fff; text-shadow: 0 0 3px #000; background: rgba(0,0,0,.25); padding: 6px 8px; border-radius: 8px; max-width: 46vw; }
+#mpBoard .bt { color: #40ffb0; } #mpBoard .me { color: #ffd36b; } #mpBoard .pg { color: var(--muted); font-weight: 400; }
+#chatFeed { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); pointer-events: none; font-size: 13px; color: #fff; text-shadow: 0 0 3px #000; text-align: center; display: none; }
+body.flying #chatFeed { display: block; }
+#countdown { position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%); display: none; pointer-events: none; font: 900 96px system-ui; color: #fff; text-shadow: 0 0 20px rgba(0,0,0,.7), 0 4px 0 #ff8a1f; z-index: 8; }
+.rrow { display: grid; grid-template-columns: 36px 1fr auto; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+details summary { cursor: pointer; color: var(--accent); font-weight: 700; margin: 4px 0; }
+.tg { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+@media (max-height: 520px) { #mpBoard { top: 170px; } #countdown { font-size: 64px; } }
 #toast { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%) translateY(20px); background: rgba(10,12,16,.88); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translateX(-50%); }
 #rotateHint { display: none; position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.85); padding: 12px 18px; border-radius: 12px; z-index: 15; pointer-events: none; text-align: center; }
@@ -170,6 +189,7 @@ body.replaying #fly, body.replaying #osd, body.replaying #sticks, body.replaying
 
 <div id="header">
   <div class="logo">FPV <span>FORGE</span></div>
+  <button id="mpBtn" class="hdrbtn">👥 Multiplayer</button>
   <button id="flyBtn">FLY ▶</button>
 </div>
 
@@ -290,6 +310,33 @@ body.replaying #fly, body.replaying #osd, body.replaying #sticks, body.replaying
   <span id="rpCams"><button data-c="chase">Chase</button><button data-c="fpv">FPV</button><button data-c="orbit">Orbit</button><button data-c="tripod">Tripod</button></span>
   <button id="rpExit">✕ Exit replay</button>
 </div>
+<div id="mpBoard"></div>
+<div id="chatFeed"></div>
+<div id="countdown"></div>
+<div id="mpResults"><div class="card"><h2 id="mpResTitle"></h2><div id="mpResBody"></div><div class="btns"><button id="mpResClose" class="primary">OK</button></div></div></div>
+<div id="mpCard"><div class="card wide">
+  <h2>👥 Multiplayer</h2>
+  <label class="muted">Your pilot name</label>
+  <input id="mpName" type="text" maxlength="16" placeholder="Pilot">
+  <div id="mpLobby" class="btns">
+    <button id="mpHost" class="primary">Host a room</button>
+    <div class="row"><input id="mpCode" class="grow" type="text" maxlength="6" placeholder="Room code" style="text-transform:uppercase"><button id="mpJoin">Join</button></div>
+    <p class="muted">Up to 8 pilots. The host picks the map, mode and track, and can start races and freestyle battles. Everyone flies their own build.</p>
+  </div>
+  <div id="mpStatus"></div>
+  <div id="mpRoom" class="btns">
+    <div class="codebox"><span class="muted">Room code</span><b id="mpCodeBig"></b><button id="mpCopy">Copy invite link</button></div>
+    <div id="mpPlayers"></div>
+    <div id="mpHostCtl" class="btns">
+      <div class="row"><select id="mpLaps" style="width:auto"><option value="1">1 lap</option><option value="3" selected>3 laps</option><option value="5">5 laps</option></select><button id="mpStartRace" class="grow primary">🏁 Start race on this track</button></div>
+      <div class="row"><select id="mpDur" style="width:auto"><option value="60">1 min</option><option value="120" selected>2 min</option><option value="180">3 min</option></select><button id="mpStartBattle" class="grow">🤸 Start freestyle battle</button></div>
+    </div>
+    <div id="mpChatLog"></div>
+    <input id="mpChatIn" type="text" maxlength="140" placeholder="Say something… (Enter)">
+    <button id="mpLeave" class="ghost">Leave room</button>
+  </div>
+  <div class="btns" style="margin-top:8px"><button id="mpClose">Close</button></div>
+</div></div>
 <div id="chalResult"><div class="card"><h2 id="chalResTitle"></h2><p id="chalResBody"></p>
   <div class="btns"><button id="chalRetry" class="primary">Retry</button><button id="chalMenu">More challenges</button><button id="chalClose" class="ghost">Keep flying</button></div></div></div>
 <div id="fly">
@@ -310,14 +357,17 @@ body.replaying #fly, body.replaying #osd, body.replaying #sticks, body.replaying
     <div id="modeTabs"><button data-m="race">🏁 Race</button><button data-m="freestyle">🤸 Freestyle</button><button data-m="challenge">🏅 Challenges</button><button data-m="free">🕊️ Free fly</button></div>
     <div class="modePanel" data-m="race"><select id="trackSel"></select><div id="trackAbout" class="muted"></div>
       <label class="chk"><input id="ghostChk" type="checkbox"> Race my best-lap ghost</label></div>
-    <div class="modePanel" data-m="freestyle"><p class="muted">Score points for flips, rolls, power loops, dives, proximity and named gaps. Chain tricks within 3 s for a combo multiplier; crashing loses the combo.</p></div>
+    <div class="modePanel" data-m="freestyle"><p class="muted">Chain tricks within 3 s for a combo multiplier. Repeating a trick in the same combo is worth half, so mix it up. Crashing loses the combo.</p>
+      <details><summary>Trick guide</summary><div id="trickGuide"></div></details></div>
     <div class="modePanel" data-m="challenge"><div id="chalList"></div></div>
     <div class="modePanel" data-m="free"><p class="muted">No gates, no score. Just fly.</p></div>
     <label class="muted">Teleport to</label>
     <select id="spotSel"></select>
     <label class="muted">Video look (FPV view)</label>
     <select id="lookSel"><option value="digital">Digital HD goggles</option><option value="analog">Analog goggles (static, breaks up at range)</option><option value="clean">Clean (no effects)</option></select>
+    <button id="mpBtn2">👥 Multiplayer</button>
     <button id="replayBtn">🎬 Watch replay (last 60 s)</button>
+    <div class="slider"><label>Camera uptilt</label><input id="flyCamTilt" type="range" min="0" max="60" step="1"><span id="flyCamTiltV"></span></div>
     <button id="tiltBtn">Re-centre tilt</button>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>
@@ -338,6 +388,7 @@ body.replaying #fly, body.replaying #osd, body.replaying #sticks, body.replaying
 </div></div>
 <div id="toast"></div>
 <div id="rotateHint">↻ Rotate your phone to landscape</div>
+<script src="lib/peerjs.min.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

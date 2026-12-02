@@ -356,7 +356,8 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
     for (const im of [trunkI, pineI, roundI]) { im.castShadow = true; im.receiveShadow = true; scene.add(im); }
   }
   let SPOTS = MAP.spots || [];
-  const K = { THREE, scene, R, mats, H, WL, addBox, addCyl, addSph, addObj, addCol, shadowy, canvasTex, noiseFill, rng, plantTrees, concreteTex, rustTex, quality };
+  const movers = []; // moving scenery (traffic): { update(dt) }
+  const K = { THREE, scene, R, mats, H, WL, movers, addBox, addCyl, addSph, addObj, addCol, shadowy, canvasTex, noiseFill, rng, plantTrees, concreteTex, rustTex, quality };
   if (mapId !== 'valley') MAP.scenery(K);
   else {
   addBox(4, 0.38, 3, 1.8, 0.05, 0.8, 0.3, mats.white); // table
@@ -562,6 +563,7 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
   // nearby-collider query
   const world = {
     map: mapId, mapName: MAP.name, gaps, challenges: MAP.challenges || [],
+    update(dt) { for (const m of movers) m.update(dt); },
     scene, sun, colliders, gates: [], tracks, nearby: [], track: -1,
     setTrack(i) {
       this.track = i;

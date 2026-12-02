@@ -5,6 +5,8 @@ import { buildDroneModel } from './model.js';
 import { buildWorld, TRACKS, MAPS } from './world.js';
 import { TrickScorer, MEDALS, medalFor, trackMedals, Recorder, sampleAt, packGhost } from './game.js';
 import { VideoFX } from './fx.js';
+import { Net } from './net.js';
+import { TRICK_GUIDE } from './game.js';
 import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH, RADIO_RE } from './input.js';
 import { DroneAudio } from './audio.js';
 
@@ -15,7 +17,7 @@ const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t 
 
 // ---------------- persistent state ----------------
 const SAVE_KEY = 'fpvforge.v1';
-const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, map: 'valley', gameMode: 'race', look: 'digital', ghost: true, tiltComp: true, rateProfile: 'intermediate', view: 'fpv', staticFx: true };
+const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, pilotName: '', map: 'valley', gameMode: 'race', look: 'digital', ghost: true, tiltComp: true, rateProfile: 'intermediate', view: 'fpv', staticFx: true };
 let state = { trackByMap: {}, chal: {}, ghosts: {}, touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
@@ -463,6 +465,7 @@ function ensureWorld() {
   }
   if (flyModel) world.scene.add(flyModel.group);
   if (ghostModel) world.scene.add(ghostModel.group);
+  for (const r of remotes.values()) world.scene.add(r.group);
   for (const g of world.tracks.flatMap(t => t.gates)) {
     const m = new THREE.Mesh(g.round ? new THREE.CircleGeometry(g.round, 32) : new THREE.PlaneGeometry(g.w, g.h), new THREE.MeshBasicMaterial({ color: '#40ffb0', transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
     const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...g.right), new THREE.Vector3(...g.up), new THREE.Vector3(-g.fwd[0], -g.fwd[1], -g.fwd[2]));
@@ -542,6 +545,7 @@ function startFlying() {
 let startAt = null, respawnT = 0, ghostModel = null, chal = null, lowRates = false, replay = null, prevPos = null;
 const scorer = new TrickScorer();
 const ghostRec = new Recorder(15, 240), replayRec = new Recorder(30, 60);
+function syncCamTilt() { const el = $('#flyCamTilt'); if (el) { el.value = state.build.camTilt; $('#flyCamTiltV').textContent = state.build.camTilt + '°'; } }
 function applyRates() { if (quad) quad.rateMul = lowRates ? 0.6 : 1; const b = $('#ratesBtn'); if (b) b.textContent = lowRates ? 'RATES LO' : 'RATES HI'; }
 function resetQuad() {
   const sp = startAt || world.spots[0];
@@ -554,6 +558,172 @@ function resetQuad() {
   if (chal) { chal.t = 0; chal.started = false; chal.done = false; chal.gaps = new Set(); chal.hold = 0; scorer.reset(); }
   applyRates();
 }
+// ---------------------------------------------------------------- multiplayer
+const remotes = new Map(); // id -> { group, model, label, name, key, cur, tgt, t, s }
+let mpEvent = null, mpSendT = 0, mpSessSent = '', mpResults = null;
+const myProfile = () => ({ build: state.build });
+const pilotName = () => (state.settings.pilotName || '').trim() || 'Pilot';
+function nameSprite(name, color = '#40ffb0') {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(0,0,0,.55)'; x.beginPath(); x.roundRect(4, 8, 248, 48, 22); x.fill();
+  x.fillStyle = color; x.font = 'bold 30px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(name.slice(0, 16), 128, 33);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  sp.scale.set(1.6, 0.4, 1); sp.renderOrder = 10; return sp;
+}
+function ensureRemote(id) {
+  const p = net.players.get(id); if (!p || id === net.myId) return null;
+  const key = JSON.stringify(p.profile && p.profile.build) + p.name;
+  let r = remotes.get(id);
+  if (r && r.key === key) return r;
+  if (r) { r.group.parent && r.group.parent.remove(r.group); r.model.dispose(); }
+  let rs; try { rs = deriveSpec(normalizeBuild(clone((p.profile && p.profile.build) || PRESETS[0]))); } catch (e) { rs = deriveSpec(defaultBuild()); }
+  const b = rs.build;
+  const model = buildDroneModel(rs, b.colors, b.looks, b.extras);
+  const group = new THREE.Group(); group.add(model.group);
+  const label = nameSprite(p.name); label.position.y = 0.45 + rs.wheelbase; group.add(label);
+  group.visible = false;
+  r = { group, model, label, key, name: p.name, cur: null, tgt: null, t: 0, s: null, spec: rs };
+  remotes.set(id, r); if (world) world.scene.add(group);
+  return r;
+}
+function dropRemote(id) { const r = remotes.get(id); if (!r) return; r.group.parent && r.group.parent.remove(r.group); r.model.dispose(); remotes.delete(id); }
+const net = new Net({
+  status(text, kind) { const el = $('#mpStatus'); el.textContent = text; el.className = kind || ''; renderMP(); },
+  players(map) { for (const id of [...remotes.keys()]) if (!map.has(id)) dropRemote(id); for (const id of map.keys()) ensureRemote(id); renderMP(); },
+  state(id, st) {
+    const r = ensureRemote(id); if (!r) return;
+    r.s = st; r.t = performance.now();
+    r.tgt = { p: st.p, q: st.q };
+    if (!r.cur) r.cur = { p: st.p.slice(), q: st.q.slice() };
+  },
+  session(ss) { if (!net.isHost) applySession(ss); },
+  chat(name, text) { chatLine(name, text); },
+  msg(id, m) { onNetEvent(id, m); },
+});
+function chatLine(name, text) {
+  const line = document.createElement('div');
+  line.innerHTML = name ? `<b>${esc(name)}:</b> ${esc(text)}` : `<i>${esc(text)}</i>`;
+  $('#mpChatLog').appendChild(line.cloneNode(true)); $('#mpChatLog').scrollTop = 1e9;
+  const feed = $('#chatFeed'); line.dataset.t = performance.now(); feed.appendChild(line);
+  while (feed.children.length > 5) feed.firstChild.remove();
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// host keeps everyone on the same map / mode / track
+function sessionNow() { return { map: state.settings.map, mode: state.settings.gameMode === 'challenge' ? 'free' : state.settings.gameMode, track: world ? world.track : state.settings.track, ev: mpEvent && !mpEvent.over ? mpEvent.def : null }; }
+function applySession(ss) {
+  if (!ss) return;
+  if (!world || mode !== 'fly') { state.settings.map = ss.map; state.settings.gameMode = ss.mode; state.trackByMap[ss.map] = ss.track; save(); renderMP(); return; }
+  if (ss.map !== world.map) changeMap(ss.map);
+  if (ss.mode !== state.settings.gameMode || (ss.mode === 'race' && ss.track !== world.track)) { setGameMode(ss.mode, true, ss.track); resetQuad(); }
+  if (ss.ev && (!mpEvent || mpEvent.def.id !== ss.ev.id)) beginMpEvent(ss.ev);
+}
+function hostStartEvent(kind) {
+  if (!net.isHost) return;
+  if (mode !== 'fly') { toast('Press FLY first, then start the event from the menu', 2500); return; }
+  if (kind === 'race' && world.track < 0) setGameMode('race', true);
+  const def = { id: Math.random().toString(36).slice(2, 8), kind, laps: +$('#mpLaps').value, dur: +$('#mpDur').value, map: world.map, track: world.track, order: [...net.players.keys()] };
+  if (kind === 'battle') setGameMode('freestyle', true);
+  beginMpEvent(def); net.setSession(sessionNow()); mpSessSent = JSON.stringify(sessionNow());
+  $('#mpCard').classList.remove('on'); togglePause(false);
+}
+function beginMpEvent(def) {
+  if (def.map !== world.map) changeMap(def.map);
+  if (def.kind === 'race') { setGameMode('race', true, def.track); } else setGameMode('freestyle', true);
+  mpEvent = { def, phase: 'count', t: 5, tEnd: performance.now() + 5000, results: {}, myDone: false };
+  // grid start: everyone side by side behind the start
+  const idx = Math.max(0, def.order.indexOf(net.myId)), sp = (def.kind === 'race' ? world.tracks[def.track].spot : startAt) || world.spots[0];
+  const side = (idx - (def.order.length - 1) / 2) * 1.6, cs = Math.cos(sp.yaw), sn = Math.sin(sp.yaw);
+  startAt = { name: sp.name, pos: [sp.pos[0] + side * cs, sp.pos[1], sp.pos[2] - side * sn], yaw: sp.yaw };
+  resetQuad(); scorer.reset(); mpResults = null; $('#mpResults').classList.remove('on');
+  togglePause(false); $('#mpCard').classList.remove('on');
+}
+function updateMpEvent(dt) {
+  const e = mpEvent; if (!e || e.over) { $('#countdown').style.display = 'none'; return; }
+  const cd = $('#countdown');
+  if (e.phase === 'count') {
+    e.t = (e.tEnd - performance.now()) / 1000; // wall clock, so slow devices start at the same moment
+    quad.armed = false; quad.v = [0, 0, 0]; quad.w = [0, 0, 0];
+    cd.style.display = 'block'; cd.textContent = e.t > 0.05 ? Math.ceil(e.t) : 'GO!';
+    if (e.t <= 0) { e.phase = 'go'; e.t0 = quad.time; if (quad.mode !== 'easy') quad.arm(true, true); else { quad.armed = true; quad.landed = true; } }
+    return;
+  }
+  if (quad.time - e.t0 > 0.8) cd.style.display = 'none'; else { cd.style.display = 'block'; cd.textContent = 'GO!'; }
+  const el = quad.time - e.t0;
+  if (e.def.kind === 'race' && !e.myDone) {
+    const T = world.tracks[world.track];
+    const done = T && (T.sprint ? !!lap.finished : lap.count >= e.def.laps);
+    if (done) { e.myDone = true; net.event({ kind: 'fin', ev: e.def.id, time: el, name: pilotName() }); }
+  }
+  if (e.def.kind === 'battle' && !e.myDone && el >= e.def.dur) { e.myDone = true; scorer.bank(); net.event({ kind: 'score', ev: e.def.id, score: scorer.total, name: pilotName() }); }
+  // event ends when everyone reported, or 90 s after the first finisher / battle end
+  const n = net.players.size || 1, got = Object.keys(e.results).length;
+  if (got >= n || (e.firstAt && performance.now() - e.firstAt > 90000)) endMpEvent();
+}
+function onNetEvent(id, m) {
+  const e = mpEvent; if (!e || m.ev !== e.def.id) return;
+  e.results[id] = { name: m.name, time: m.time, score: m.score };
+  if (!e.firstAt) e.firstAt = performance.now();
+  chatLine(null, m.kind === 'fin' ? `${m.name} finished in ${fmtTime(m.time)}` : `${m.name} scored ${m.score} pts`);
+  showResults();
+}
+function endMpEvent() { if (!mpEvent) return; mpEvent.over = true; showResults(true); if (net.isHost) net.setSession(sessionNow()); }
+function showResults(final) {
+  const e = mpEvent; if (!e) return;
+  const race = e.def.kind === 'race';
+  const rows = [...net.players.values()].map(p => ({ name: p.name, r: e.results[p.id] }))
+    .sort((a, b) => race ? ((a.r ? a.r.time : 1e9) - (b.r ? b.r.time : 1e9)) : ((b.r ? b.r.score : -1) - (a.r ? a.r.score : -1)));
+  $('#mpResTitle').textContent = race ? (final ? '🏁 Race results' : '🏁 Finishers') : (final ? '🤸 Battle results' : '🤸 Scores');
+  $('#mpResBody').innerHTML = rows.map((x, i) => `<div class="rrow"><span>${i < 3 && x.r ? ['🥇', '🥈', '🥉'][i] : (i + 1) + '.'}</span><b>${esc(x.name)}</b><span>${x.r ? (race ? fmtTime(x.r.time) : x.r.score + ' pts') : (final ? 'DNF' : '…')}</span></div>`).join('');
+  $('#mpResults').classList.add('on');
+}
+// live board: race positions / battle scores / who's in the room
+function mpBoard() {
+  const el = $('#mpBoard');
+  if (!net.active) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const N = world.gates.length || 1, e = mpEvent && !mpEvent.over ? mpEvent : null;
+  const rows = [...net.players.values()].map(p => {
+    const me = p.id === net.myId, st = me ? myNetState() : p.s;
+    return { name: p.name, me, prog: st ? st.g : -1, sc: st ? st.sc : 0, cr: st && st.cr };
+  });
+  if (e && e.def.kind === 'race') rows.sort((a, b) => b.prog - a.prog); else if (e) rows.sort((a, b) => b.sc - a.sc);
+  const title = e ? (e.def.kind === 'race' ? `RACE · ${e.def.laps} lap${e.def.laps > 1 ? 's' : ''}` : `BATTLE · ${Math.max(0, Math.ceil(e.def.dur - (e.t0 != null ? quad.time - e.t0 : 0)))}s`) : `ROOM ${net.code}`;
+  el.innerHTML = `<div class="bt">${title}</div>` + rows.map((r, i) => `<div class="${r.me ? 'me' : ''}">${e ? (i + 1) + '. ' : ''}${esc(r.name)}${e && e.def.kind === 'battle' ? ' · ' + r.sc : ''}${r.cr ? ' 💥' : ''}</div>`).join('') + (net.ping != null && !net.isHost ? `<div class="pg">${net.ping} ms</div>` : '');
+}
+function myNetState() {
+  const N = world.gates.length || 1, g = world.gates[lap.next];
+  const frac = g ? 1 - Math.min(1, Math.hypot(g.c[0] - quad.p[0], g.c[2] - quad.p[2]) / 150) : 0;
+  return { m: world.map, p: quad.p.map(v => Math.round(v * 100) / 100), q: quad.q.map(v => Math.round(v * 1000) / 1000), w: Math.round((quad.mw[0] + quad.mw[1] + quad.mw[2] + quad.mw[3]) / 4), g: lap.count * N + lap.next + frac, sc: scorer.total, cr: quad.crashed };
+}
+function updateRemotes(dt) {
+  const a = 1 - Math.exp(-dt * 12), now = performance.now();
+  for (const [id, r] of remotes) {
+    const fresh = r.s && now - r.t < 5000 && r.s.m === world.map;
+    r.group.visible = !!fresh;
+    if (!fresh || !r.cur) continue;
+    for (let i = 0; i < 3; i++) r.cur.p[i] += (r.tgt.p[i] - r.cur.p[i]) * a;
+    let dot = 0; for (let i = 0; i < 4; i++) dot += r.cur.q[i] * r.tgt.q[i];
+    for (let i = 0; i < 4; i++) r.cur.q[i] += ((dot < 0 ? -r.tgt.q[i] : r.tgt.q[i]) - r.cur.q[i]) * a;
+    const n = Math.hypot(...r.cur.q) || 1;
+    r.group.position.set(...r.cur.p);
+    r.model.group.quaternion.set(r.cur.q[1] / n, r.cur.q[2] / n, r.cur.q[3] / n, r.cur.q[0] / n);
+    r.model.update([r.s.w, r.s.w, r.s.w, r.s.w], dt);
+    const d = camera.position.distanceTo(r.group.position);
+    r.label.scale.set(Math.max(0.6, d * 0.07) * 4, Math.max(0.6, d * 0.07), 1);
+  }
+}
+function renderMP() {
+  const inRoom = !!net.peer;
+  $('#mpLobby').style.display = inRoom ? 'none' : 'grid';
+  $('#mpRoom').style.display = inRoom ? 'grid' : 'none';
+  $('#mpCodeBig').textContent = net.code || '';
+  $('#mpHostCtl').style.display = net.isHost ? 'grid' : 'none';
+  $('#mpPlayers').innerHTML = [...net.players.values()].map(p => `<div>${p.host ? '👑 ' : ''}${esc(p.name)}${p.id === net.myId ? ' (you)' : ''}</div>`).join('') || '<div class="muted">Waiting…</div>';
+  $('#mpBtn').textContent = net.peer ? `👥 Room ${net.code || ''}` : '👥 Multiplayer';
+}
+function openMP() { $('#mpName').value = state.settings.pilotName || ''; renderMP(); $('#mpCard').classList.add('on'); }
+
 // ---------------------------------------------------------------- challenges
 function renderChallengeList() {
   const box = $('#chalList'); if (!box) return;
@@ -651,7 +821,7 @@ function backToGarage() {
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { }
   renderStats(); resize();
 }
-function togglePause(on) { paused = on ?? !paused; document.body.classList.toggle('paused', paused); }
+function togglePause(on) { paused = on ?? !paused; document.body.classList.toggle('paused', paused); if (paused) syncCamTilt(); }
 function updateGatePortals() {
   world.tracks.forEach(t => t.gates.forEach(g => { g.portal.visible = false; g.mat.emissive.set('#000000'); }));
   world.gates.forEach((g, i) => { const nx = i === lap.next; g.portal.visible = nx; g.mat.emissive.set(nx ? '#553300' : '#000000'); });
@@ -681,6 +851,8 @@ function handleActions() {
     if (a === 'view') cycleView();
     if (a === 'mode') cycleMode();
     if (a === 'menu') togglePause();
+    if (a === 'camup' || a === 'camdown') { state.build.camTilt = Math.max(0, Math.min(60, (state.build.camTilt || 25) + (a === 'camup' ? 3 : -3))); spec.cam.tilt = state.build.camTilt * Math.PI / 180; save(); toast(`Camera tilt ${state.build.camTilt}°`, 700); syncCamTilt(); }
+    if (a === 'chat') { togglePause(true); openMP(); setTimeout(() => $('#mpChatIn').focus(), 50); }
     if (a === 'rates') { lowRates = !lowRates; applyRates(); toast(lowRates ? 'Low rates (60%)' : 'High rates', 900); }
   }
   turtleHeld = input.turtleHeld || turtleBtnHeld;
@@ -725,9 +897,9 @@ function checkGates(prev, cur) {
   };
   if (T && T.sprint && lap.next === N - 1 && lap.running) {
     const lt = now - lap.start; lapDone(lt);
-    lap.running = false; lap.last = lt; lap.next = 0; updateGatePortals(); return;
+    lap.running = false; lap.last = lt; lap.next = 0; lap.finished = true; updateGatePortals(); return;
   }
-  if (T && T.sprint && lap.next === 0) { lap.running = true; lap.start = now; ghostRec.clear(); toast('GO!', 800); }
+  if (T && T.sprint && lap.next === 0) { lap.running = true; lap.finished = false; lap.start = now; ghostRec.clear(); toast('GO!', 800); }
   else if (lap.next === 0) {
     if (lap.running) { const lt = now - lap.start; lap.last = lt; lap.count++; lapDone(lt); }
     else toast('Lap started', 900);
@@ -791,7 +963,7 @@ function flyFrame(dt) {
   quad.setInputs(o.thr, o.roll, o.pitch, o.yaw);
   input.sens = state.settings.touchSens || 1;
   // Easy mode: just push up to take off (auto-arm)
-  if (!paused && quad.mode === 'easy' && !quad.armed && !quad.crashed && o.thr > 0.72 && !spec.stats.errors.length) {
+  if (!paused && quad.mode === 'easy' && !quad.armed && !quad.crashed && o.thr > 0.72 && !spec.stats.errors.length && !(mpEvent && mpEvent.phase === 'count' && !mpEvent.over)) {
     quad.armed = true; quad.iTerm = [0, 0, 0]; quad.altI = 0; quad.landed = true; toast('Taking off', 800);
   }
   if (!paused && quad.crashed && state.settings.autoRespawn) { respawnT += dt; if (respawnT > 1.6) respawn(); }
@@ -811,9 +983,12 @@ function flyFrame(dt) {
     while (physAcc >= h && n < 60) { quad.step(h, world); physAcc -= h; n++; }
     if (n >= 60) physAcc = 0;
     checkGates(prev, quad.p);
-    if (state.settings.gameMode === 'freestyle' || (chal && (chal.c.type === 'score' || chal.c.type === 'gaps'))) scorer.update(quad, world, dt, prevPos || prev);
+    const others = net.active ? [...remotes.values()].filter(r => r.group.visible && r.cur).map(r => r.cur.p) : null;
+    if (state.settings.gameMode === 'freestyle' || (chal && (chal.c.type === 'score' || chal.c.type === 'gaps'))) scorer.update(quad, world, dt, prevPos || prev, others);
+    world.update(dt);
     prevPos = quad.p.slice();
     updateChallenge(dt);
+    updateMpEvent(dt);
     // recordings: replay buffer (always) + ghost of the current lap
     replayRec.tick(dt, quad.time, quad, [quad.mw[0], quad.mw[1], quad.mw[2], quad.mw[3], quad.v[0], quad.v[1], quad.v[2]]);
     if (lap.running) ghostRec.tick(dt, quad.time, quad);
@@ -825,6 +1000,7 @@ function flyFrame(dt) {
     if (quad.crashed && !quad._crashShown) {
       input.rumble(1, 400); if (state.touch.vibrate && navigator.vibrate && input.out.source === 'touch') navigator.vibrate([60, 40, 120]);
       quad._crashShown = true; staticT = Math.max(staticT, 0.6); toast(quad.crashMsg + ' · press RESET', 2500); }
+    if (quad.propHit) { quad.propHit = false; toast(`Prop ${quad.hitMotor + 1} chipped`, 1200); input.rumble(0.6, 150); }
     if (quad.failMsg && !quad._failShown) { quad._failShown = true; toast(quad.failMsg + ' (ESC overloaded)', 3000); }
   }
   // drone model
@@ -893,6 +1069,13 @@ function flyFrame(dt) {
     $('#recOsd').innerHTML = state.settings.look === 'analog' ? `<span>CH 5 · 5.8G · 400mW</span><span>RSSI ${'▮'.repeat(Math.max(1, Math.round(5 * (1 - breakup))))}${'▯'.repeat(5 - Math.max(1, Math.round(5 * (1 - breakup))))}</span>` : `<span class="rec">● REC ${mm}:${ss}</span><span>HD 1080p · 60fps · ${(28 + 12 * Math.random()).toFixed(0)}ms</span>`;
   }
   freestyleHud(); challengeHud();
+  if (net.peer) {
+    updateRemotes(dt);
+    mpSendT -= dt; if (mpSendT <= 0) { mpSendT = 1 / 15; net.sendState(myNetState()); }
+    if (net.isHost) { const ss = JSON.stringify(sessionNow()); if (ss !== mpSessSent) { mpSessSent = ss; net.setSession(sessionNow()); } }
+  } else for (const r of remotes.values()) r.group.visible = false;
+  mpBoard();
+  const feed = $('#chatFeed'); for (const l of [...feed.children]) if (performance.now() - l.dataset.t > 9000) l.remove();
   $('#turtleBtn').style.display = !quad.armed && !quad.crashed && quad.grounded && qRot(quad.q, 0, 1, 0, [0, 0, 0])[1] < 0 ? 'block' : 'none';
 }
 function freestyleHud() {
@@ -956,6 +1139,8 @@ function updateOSD(o) {
   if (cellV < 3.3 && quad.armed) warn.push('LOW BATTERY');
   if (quad.soc < 0.12) warn.push('LAND NOW');
   if (quad.vrs > 0.3) warn.push('PROPWASH');
+  if (Math.max(...quad.propDmg) > 0.25) warn.push('PROP DAMAGED');
+  if (Math.max(...quad.motorTemp) > 95) warn.push(`MOTOR HOT ${Math.max(...quad.motorTemp).toFixed(0)}°C`);
   if (!quad.armed && !quad.crashed && quad.mode === 'easy') warn.push('PUSH LEFT STICK UP TO TAKE OFF');
   else if (!quad.armed && !quad.crashed && o.thr > 0.06) warn.push('THROTTLE UP — lower to arm');
   if (quad.crashed && state.settings.autoRespawn) warn.push('respawning…');
@@ -1018,6 +1203,21 @@ $('#mapSel').value = state.settings.map;
 $('#mapSel').onchange = e => changeMap(e.target.value);
 $('#lookSel').value = state.settings.look; $('#lookSel').onchange = e => { state.settings.look = e.target.value; save(); };
 $('#ghostChk').checked = state.settings.ghost; $('#ghostChk').onchange = e => { state.settings.ghost = e.target.checked; save(); };
+$('#mpBtn').onclick = openMP;
+$('#mpBtn2').onclick = openMP;
+$('#mpClose').onclick = () => $('#mpCard').classList.remove('on');
+$('#mpName').oninput = e => { state.settings.pilotName = e.target.value.slice(0, 16); save(); };
+$('#mpHost').onclick = () => { state.settings.pilotName = $('#mpName').value.trim().slice(0, 16); save(); try { net.host(pilotName(), myProfile()); } catch (e) { $('#mpStatus').textContent = e.message; } renderMP(); };
+$('#mpJoin').onclick = () => { state.settings.pilotName = $('#mpName').value.trim().slice(0, 16); save(); try { net.join($('#mpCode').value, pilotName(), myProfile()); } catch (e) { $('#mpStatus').textContent = e.message; } renderMP(); };
+$('#mpLeave').onclick = () => { net.leave(); mpEvent = null; for (const id of [...remotes.keys()]) dropRemote(id); renderMP(); };
+$('#mpCopy').onclick = () => { const url = location.origin + location.pathname + '?join=' + net.code; navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast('Invite link copied', 1500), () => toast(url, 4000)); };
+$('#mpStartRace').onclick = () => hostStartEvent('race');
+$('#mpStartBattle').onclick = () => hostStartEvent('battle');
+$('#mpChatIn').onkeydown = e => { if (e.key === 'Enter') { net.chat(e.target.value); e.target.value = ''; } e.stopPropagation(); };
+$('#mpResClose').onclick = () => $('#mpResults').classList.remove('on');
+$('#flyCamTilt').oninput = e => { state.build.camTilt = +e.target.value; spec.cam.tilt = state.build.camTilt * Math.PI / 180; $('#flyCamTiltV').textContent = e.target.value + '°'; save(); };
+$('#trickGuide').innerHTML = TRICK_GUIDE.map(([n, p, h]) => `<div class="tg"><b>${n}</b> <span class="medals">${p}</span><br><small class="muted">${h}</small></div>`).join('');
+{ const j = new URLSearchParams(location.search).get('join'); if (j) setTimeout(() => { openMP(); $('#mpCode').value = j.toUpperCase(); }, 300); }
 $('#chalRetry').onclick = () => { if (chal) startChallenge(chal.c); };
 $('#chalMenu').onclick = () => { $('#chalResult').classList.remove('on'); togglePause(true); setGameMode('challenge', true); };
 $('#chalClose').onclick = () => { $('#chalResult').classList.remove('on'); };
@@ -1049,4 +1249,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { aud
 initGarage();
 resize();
 requestAnimationFrame(loop);
-window.__fpv = { get quad() { return quad; }, get spec() { return spec; }, get world() { return world; }, get chal() { return chal; }, state, startFlying, input, scorer };
+window.__fpv = { get quad() { return quad; }, get spec() { return spec; }, get world() { return world; }, get chal() { return chal; }, get mpEvent() { return mpEvent; }, get lap() { return lap; }, get paused() { return paused; }, state, startFlying, input, scorer, net, remotes };

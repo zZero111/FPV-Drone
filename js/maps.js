@@ -133,6 +133,26 @@ function buildCity(K) {
     }
   }
   plantTrees(lots);
+  // ---- traffic: cars and a bus driving round the grid (solid, they move!)
+  const half = (CITY_N + 0.5) * PITCH;
+  for (let n = 0; n < 18; n++) {
+    const alongX = n % 2 === 0, lane = road(Math.floor(R() * (2 * CITY_N)) - CITY_N), dir = R() < 0.5 ? 1 : -1;
+    const bus = n % 6 === 0, L = bus ? 11 : 4.4, Hh = bus ? 3 : 1.5, Wd = bus ? 2.5 : 1.9;
+    const grp = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(alongX ? L : Wd, Hh * 0.6, alongX ? Wd : L), bus ? new THREE.MeshLambertMaterial({ color: '#f2b705' }) : carCols[n % carCols.length]);
+    body.position.y = Hh * 0.35; grp.add(shadowy(body));
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(alongX ? L * (bus ? 0.97 : 0.5) : Wd * 0.9, Hh * 0.4, alongX ? Wd * 0.9 : L * (bus ? 0.97 : 0.5)), glassM);
+    cab.position.y = Hh * 0.85; grp.add(cab);
+    scene.add(grp);
+    const col = addCol({ t: 'box', c: [0, Hh / 2, 0], h: [(alongX ? L : Wd) / 2, Hh / 2, (alongX ? Wd : L) / 2], cs: 1, sn: 0, r: Math.hypot(L, Hh) / 2 + 0.5, mu: 0.5 });
+    const off = dir * 3.2, speed = (bus ? 9 : 11 + R() * 6) * dir;
+    let u = (R() - 0.5) * 2 * half;
+    K.movers.push({ update(dt) {
+      u += speed * dt; if (u > half) u -= 2 * half; if (u < -half) u += 2 * half;
+      const x = alongX ? u : lane + off, z = alongX ? lane - off : u;
+      grp.position.set(x, 0.05, z); col.c[0] = x; col.c[2] = z;
+    } });
+  }
 }
 const CITY = {
   name: 'City', about: 'Downtown grid: skyscrapers, a parking garage, a crane and a skybridge.',
