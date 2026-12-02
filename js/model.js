@@ -1,6 +1,6 @@
 // Procedural 3D model of a built quad, sized from its physical spec (metres).
 import * as THREE from '../lib/three.module.min.js';
-import { DEFAULT_LOOKS } from './parts.js';
+import { DEFAULT_LOOKS } from './parts.js?v=202612021230';
 
 // ---------- shared textures ----------
 const texCache = {};

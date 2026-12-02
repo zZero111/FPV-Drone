@@ -1,6 +1,6 @@
 // FPV quadcopter physics + flight controller. No rendering code here.
 // Units SI. Body frame: +x right, +y up (thrust axis), -z forward (nose). World: +y up.
-import { PART_LISTS, EXTRAS } from './parts.js';
+import { PART_LISTS, EXTRAS } from './parts.js?v=202612021230';
 
 export const G = 9.81, RHO = 1.225, IN = 0.0254;
 export const PHYS_HZ = 500;

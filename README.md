@@ -19,3 +19,7 @@ Build an FPV quad from real-style parts, see its weight, thrust-to-weight, hover
 - Uses vendored copies of three.js and PeerJS (both MIT, `lib/`).
 
 Run locally with any static server, e.g. `python3 -m http.server`, then open http://localhost:8000. Or enable GitHub Pages (Settings → Pages → deploy from branch).
+
+## Updating
+
+After changing any file in `js/`, run `python3 tools/stamp.py` before committing. It stamps every module import with a version (`?v=...`) so players' browsers load the new code instead of a cached copy. The version shows next to the logo and in the pause menu.

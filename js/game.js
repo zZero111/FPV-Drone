@@ -1,5 +1,5 @@
 // Game systems: freestyle trick scoring, challenges + medals, ghost laps and flight replays.
-import { qRot } from './sim.js';
+import { qRot } from './sim.js?v=202612021230';
 
 // ---------------------------------------------------------------- distance helpers
 // distance from point p to a collider's surface (negative = inside)

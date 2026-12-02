@@ -185,6 +185,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
 #ctlTabs button.on { background: var(--accent); color: #1a1006; border-color: var(--accent); }
 #tab-controls .sub { display: none; } #tab-controls .sub.on { display: block; }
 .kbmPanel .row label { color: var(--text); margin: 0; }
+.logo small { font-size: 10px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
 #toast { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%) translateY(20px); background: rgba(10,12,16,.88); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translateX(-50%); }
 #rotateHint { display: none; position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.85); padding: 12px 18px; border-radius: 12px; z-index: 15; pointer-events: none; text-align: center; }
@@ -196,7 +197,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
 <canvas id="sticks"></canvas>
 
 <div id="header">
-  <div class="logo">FPV <span>FORGE</span></div>
+  <div class="logo">FPV <span>FORGE</span> <small id="verTag"></small></div>
   <button id="mpBtn" class="hdrbtn">👥 Multiplayer</button>
   <button id="flyBtn">FLY ▶</button>
 </div>
@@ -392,6 +393,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <button id="tiltBtn">Re-centre tilt</button>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>
+    <div id="verTag2" class="muted" style="text-align:center;font-size:11px"></div>
   </div>
 </div></div>
 <div id="help"><div class="card help">
@@ -410,6 +412,6 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
 <div id="toast"></div>
 <div id="rotateHint">↻ Rotate your phone to landscape</div>
 <script src="lib/peerjs.min.js"></script>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=202612021230"></script>
 </body>
 </html>

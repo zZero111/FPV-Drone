@@ -1,6 +1,6 @@
 // The flying field: scenery, colliders and race gates.
 import * as THREE from '../lib/three.module.min.js';
-import { MAPS_EXTRA } from './maps.js';
+import { MAPS_EXTRA } from './maps.js?v=202612021230';
 
 export function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
