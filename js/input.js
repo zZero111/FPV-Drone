@@ -31,6 +31,9 @@ export const STICK_MODES = {
   3: { L: ['roll', 'pitch'], R: ['yaw', 'thr'] },
   4: { L: ['roll', 'thr'], R: ['yaw', 'pitch'] },
 };
+// keyboard & mouse: ramp = seconds for a key to reach full deflection; strength = deflection without Shift;
+// expo = softer centre; mouse = steer by moving the mouse (pointer lock), re-centring at mouseReturn per second
+export const DEFAULT_KBM = { ramp: 0.35, strength: 0.6, expo: 0.35, mouse: false, mouseSens: 1, mouseInvY: false, mouseX: 'roll', mouseReturn: 2.5 };
 export const DEFAULT_TOUCH = { stickMode: 2, size: 1, opacity: 1, tilt: false, tiltSens: 1, tiltInvP: false, tiltInvR: false, vibrate: true };
 
 // raw axis value -> -1..1 using a calibration { min, max, center } (older saves used [min, max])
@@ -52,6 +55,7 @@ export class Input {
     this.cv = overlay; this.ctx = overlay.getContext('2d');
     this.raw = { L: [0, -1], R: [0, 0] }; // touch stick positions -1..1
     this.keys = new Set(); this.kbThr = 0;
+    this.kbm = { ...DEFAULT_KBM }; this.kbS = { yaw: 0, pitch: 0, roll: 0, thr: 0 }; this.mouse = { x: 0, y: 0 };
     this.out = { thr: 0, roll: 0, pitch: 0, yaw: 0, source: 'touch' };
     this.pad = JSON.parse(JSON.stringify(DEFAULT_PAD));
     this.opt = { ...DEFAULT_TOUCH };
@@ -122,6 +126,10 @@ export class Input {
     const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     cv.addEventListener('pointerdown', e => {
       if (!this.enabled) return;
+      if (e.pointerType === 'mouse' && this.kbm.mouse) { // mouse steering: capture the pointer instead of grabbing a touch stick
+        if (document.pointerLockElement !== cv && cv.requestPointerLock) cv.requestPointerLock();
+        e.preventDefault(); return;
+      }
       const [x, y] = pos(e); const g = this.stickGeom();
       const side = x < cv.clientWidth / 2 ? 'L' : 'R';
       if (y < cv.clientHeight * 0.2) return; // top strip reserved for buttons
@@ -163,6 +171,13 @@ export class Input {
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     });
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
+    addEventListener('mousemove', e => {
+      if (!this.enabled || !this.kbm.mouse || document.pointerLockElement !== cv) return;
+      const k = 0.0035 * (this.kbm.mouseSens || 1);
+      this.mouse.x = Math.max(-1, Math.min(1, this.mouse.x + e.movementX * k));
+      this.mouse.y = Math.max(-1, Math.min(1, this.mouse.y + e.movementY * k * (this.kbm.mouseInvY ? -1 : 1)));
+      this.lastKey = performance.now();
+    });
     addEventListener('blur', () => this.keys.clear());
   }
   moveStick(id, x, y) {
@@ -259,13 +274,35 @@ export class Input {
     const pad = this.readPad();
     // keyboard: W/S throttle (holds), A/D yaw, arrows pitch/roll
     const k = this.keys;
-    if (this.centerThr) this.kbThr = 0.5 + (k.has('w') ? 0.5 : 0) - (k.has('s') ? 0.5 : 0);
+    // keys ease in/out (ramp) instead of snapping to full stick; Shift = full, Ctrl = fine
+    const K = this.kbm, full = k.has('shift'), fine = k.has('control');
+    const str = full ? 1 : fine ? 0.3 : (K.strength ?? 0.6);
+    const ramp = Math.max(0.02, K.ramp ?? 0.35), S = this.kbS;
+    const ease = (name, dir) => {
+      const target = dir * str, back = target === 0 || Math.sign(target) !== Math.sign(S[name]);
+      const rate = 1 / (back ? ramp * 0.6 : ramp);
+      S[name] += Math.max(-rate * dt, Math.min(rate * dt, target - S[name]));
+      return S[name];
+    };
+    const ex = K.expo ?? 0.35, curve = v => v * (1 - ex) + v * v * v * ex;
+    const kThr = ease('thr', (k.has('w') ? 1 : 0) - (k.has('s') ? 1 : 0));
+    if (this.centerThr) this.kbThr = 0.5 + 0.5 * kThr;
     else {
       if (k.has('w')) this.kbThr = Math.min(1, this.kbThr + dt * 0.6);
       if (k.has('s')) this.kbThr = Math.max(0, this.kbThr - dt * 0.6);
       if (k.has('x')) this.kbThr = 0;
     }
-    const kb = { thr: this.kbThr, yaw: (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), pitch: (k.has('arrowup') ? 1 : 0) - (k.has('arrowdown') ? 1 : 0), roll: (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0) };
+    const kb = { thr: this.kbThr,
+      yaw: curve(ease('yaw', (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0))),
+      pitch: curve(ease('pitch', (k.has('arrowup') ? 1 : 0) - (k.has('arrowdown') ? 1 : 0))),
+      roll: curve(ease('roll', (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0))) };
+    if (K.mouse) { // mouse acts like a stick that drifts back to centre
+      const m = this.mouse, dec = Math.exp(-dt * (K.mouseReturn ?? 2.5));
+      if (document.pointerLockElement) { m.x *= dec; m.y *= dec; } else { m.x = 0; m.y = 0; }
+      const mx = curve(m.x), my = curve(-m.y);
+      if (K.mouseX === 'yaw') kb.yaw = Math.max(-1, Math.min(1, kb.yaw + mx)); else kb.roll = Math.max(-1, Math.min(1, kb.roll + mx));
+      kb.pitch = Math.max(-1, Math.min(1, kb.pitch + my));
+    }
     const latest = Math.max(this.lastTouch, this.lastKey, pad ? this.lastPadActive : 0);
     let src = 'touch', o = this.touchChannels();
     { // smooth touch input a little (fingers are jittery)

@@ -7,7 +7,7 @@ import { TrickScorer, MEDALS, medalFor, trackMedals, Recorder, sampleAt, packGho
 import { VideoFX } from './fx.js';
 import { Net } from './net.js';
 import { TRICK_GUIDE } from './game.js';
-import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH, RADIO_RE } from './input.js';
+import { Input, DEFAULT_PAD, PAD_PRESETS, DEFAULT_TOUCH, DEFAULT_KBM, RADIO_RE } from './input.js';
 import { DroneAudio } from './audio.js';
 
 const $ = s => document.querySelector(s);
@@ -18,7 +18,7 @@ const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t 
 // ---------------- persistent state ----------------
 const SAVE_KEY = 'fpvforge.v1';
 const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, pilotName: '', gateScale: 1.4, map: 'valley', gameMode: 'race', look: 'digital', ghost: true, tiltComp: true, rateProfile: 'intermediate', view: 'fpv', staticFx: true };
-let state = { trackByMap: {}, chal: {}, ghosts: {}, touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
+let state = { kbm: clone(DEFAULT_KBM), trackByMap: {}, chal: {}, ghosts: {}, touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s) {
@@ -30,6 +30,7 @@ try {
     state.pad = Object.assign(clone(DEFAULT_PAD), s.pad || {});
     normalizeBuild(state.build);
     state.touch = Object.assign(clone(DEFAULT_TOUCH), s.touch || {});
+    state.kbm = Object.assign(clone(DEFAULT_KBM), s.kbm || {});
   }
 } catch (e) { /* ignore corrupt save */ }
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { } };
@@ -82,6 +83,7 @@ let spec = deriveSpec(state.build);
 let quad = null, flyModel = null, blob = null, portal = null;
 const input = new Input($('#sticks'));
 input.setPadConfig(state.pad);
+input.kbm = state.kbm;
 const audio = new DroneAudio();
 let lap = { next: 0, running: false, start: 0, last: null, count: 0 };
 let staticT = 0, paused = false, toastT = 0, gust = [0, 0, 0], prevPadArm = null, prevPadMode = null;
@@ -312,6 +314,16 @@ function initControls() {
   slider(tc, 'Tilt sensitivity', 0.5, 2, 0.05, () => T.tiltSens, v => { T.tiltSens = v; input.setTouchOptions(T); }, v => Math.round(v * 100) + '%');
   const chk = (id, key, after) => { const el = $(id); el.checked = !!T[key]; el.onchange = () => { T[key] = el.checked; input.setTouchOptions(T); save(); after && after(); }; };
   chk('#tiltChk', 'tilt', () => { if (T.tilt) input.enableTilt().then(ok => toast(ok ? 'Tilt control on. It re-centres to however you hold the phone when you start flying' : 'Tilt not available on this device', 2800)); });
+  // keyboard & mouse
+  const KM = state.kbm, kc = $('#kbmSliders'); kc.innerHTML = '';
+  slider(kc, 'Key ramp time', 0, 0.8, 0.05, () => KM.ramp, v => KM.ramp = v, v => v < 0.03 ? 'instant' : v.toFixed(2) + ' s');
+  slider(kc, 'Key strength', 0.3, 1, 0.05, () => KM.strength, v => KM.strength = v, v => Math.round(v * 100) + '%');
+  slider(kc, 'Curve (expo)', 0, 0.8, 0.05, () => KM.expo, v => KM.expo = v, v => Math.round(v * 100) + '%');
+  slider(kc, 'Mouse sensitivity', 0.3, 3, 0.05, () => KM.mouseSens, v => KM.mouseSens = v, v => Math.round(v * 100) + '%');
+  slider(kc, 'Mouse re-centre', 0, 6, 0.25, () => KM.mouseReturn, v => KM.mouseReturn = v, v => v === 0 ? 'stays put' : v.toFixed(1) + '/s');
+  const mc = $('#mouseChk'); mc.checked = !!KM.mouse; mc.onchange = () => { KM.mouse = mc.checked; save(); if (mc.checked) toast('In flight: click the screen to steer with the mouse, Esc to release', 3500); };
+  const mi = $('#mouseInv'); mi.checked = !!KM.mouseInvY; mi.onchange = () => { KM.mouseInvY = mi.checked; save(); };
+  const mxs = $('#mouseXSel'); mxs.value = KM.mouseX; mxs.onchange = () => { KM.mouseX = mxs.value; save(); };
   chk('#tiltInvP', 'tiltInvP'); chk('#tiltInvR', 'tiltInvR'); chk('#vibrateChk', 'vibrate');
   const swSel = (id, key) => {
     const el = $(id);

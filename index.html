@@ -291,10 +291,16 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltChk" type="checkbox"> Tilt phone to fly (replaces the pitch/roll stick)</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltInvP" type="checkbox"> Invert tilt forward/back</label>&nbsp;&nbsp;<label style="margin:0;color:var(--text)"><input id="tiltInvR" type="checkbox"> Invert tilt left/right</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="vibrateChk" type="checkbox"> Vibrate on crash</label></div>
+    <h3>Keyboard &amp; mouse</h3>
+    <p class="muted" style="margin:4px 0">Keys ease in instead of snapping to full stick. Hold <kbd>Shift</kbd> for full stick, <kbd>Ctrl</kbd> for fine control.</p>
+    <div id="kbmSliders"></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="mouseChk" type="checkbox"> Steer with the mouse (click the screen in flight, <kbd>Esc</kbd> to release)</label></div>
+    <div class="row"><span class="grow muted">Mouse left/right controls</span><select id="mouseXSel" style="width:auto"><option value="roll">Roll (tilt sideways)</option><option value="yaw">Yaw (turn)</option></select></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="mouseInv" type="checkbox"> Invert mouse up/down</label></div>
     <h3>Other inputs</h3>
     <div class="help">
       <p><b>Touch:</b> left stick = throttle (stays where you leave it) + yaw, right stick = pitch + roll. Buttons along the top arm, change mode, camera and reset.</p>
-      <p><b>Keyboard:</b> <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> cut throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, arrow keys pitch/roll, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>R</kbd> reset, <kbd>Esc</kbd>/<kbd>P</kbd> menu.</p>
+      <p><b>Keyboard:</b> <kbd>Shift</kbd> full stick, <kbd>Ctrl</kbd> fine, <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> cut throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, arrow keys pitch/roll, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>R</kbd> reset, <kbd>Esc</kbd>/<kbd>P</kbd> menu.</p>
       <p><b>Controllers:</b> any gamepad (Xbox, PlayStation, Switch Pro, generic USB/Bluetooth) or an RC radio in USB joystick mode. Press a button once so the browser sees it. Standard gamepads: RB arm, LB mode, Y reset, A camera, Start pause.</p>
     </div>
   </section>
