@@ -171,11 +171,11 @@ const CITY = {
       { type: 'hoop', p: [-57, road(-2)], yaw: -Math.PI / 2, r: 1.6, y0: 4, color: '#ffd000' }, { p: [67, road(-2)], yaw: -Math.PI / 2, w: 3, h: 2.6, color: '#ffd000' },
       { p: [road(1), -19], yaw: Math.PI, w: 3, h: 2.6, color: '#ffd000' }, { type: 'flag', p: [road(1), 24], yaw: Math.PI, w: 5, color: '#ffd000' }, { p: [57, road(0)], yaw: Math.PI / 2, w: 3, h: 2.6, color: '#ffd000' }] },
     { name: 'Garage & Crane', about: 'In through the garage, back through the third deck, round the crane and through the skeleton building.', spawn: [road(2), -PITCH], gates: [
-      { p: [2 * PITCH + 21, -PITCH], yaw: Math.PI / 2, abs: 3.8, hang: true, w: 2.4, h: 1.9, color: '#ff2f6d' },
-      { p: [2 * PITCH - 21, -PITCH], yaw: -Math.PI / 2, abs: 10.2, hang: true, w: 2.4, h: 1.9, color: '#ff2f6d' },
+      { p: [2 * PITCH + 21, -PITCH + 4.75], yaw: Math.PI / 2, abs: 3.8, hang: true, w: 2.4, h: 1.9, color: '#ff2f6d' },
+      { p: [2 * PITCH - 21, -PITCH + 4.75], yaw: -Math.PI / 2, abs: 10.2, hang: true, w: 2.4, h: 1.9, color: '#ff2f6d' },
       { type: 'hoop', p: [road(1), road(-2)], r: 1.6, y0: 12, color: '#ff2f6d' },
       { type: 'hoop', p: [road(-2), road(0) + 20], r: 2, y0: 40, color: '#ff2f6d' },
-      { p: [-2 * PITCH + 7, PITCH], yaw: Math.PI / 2, abs: 4.1, hang: true, w: 2.4, h: 2.4, color: '#ff2f6d' },
+      { p: [-2 * PITCH + 7, PITCH + 5.5], yaw: Math.PI / 2, abs: 4.1, hang: true, w: 2.4, h: 2.4, color: '#ff2f6d' },
       { type: 'flag', p: [road(-1), PITCH + 30], w: 5, color: '#ff2f6d' }] },
     { name: 'Skyline Dive', about: 'Sprint: start on the tallest roof and chase floating rings down between the towers to the plaza.', sprint: true, spawn: [TOWER.x, TOWER.z], gates: [
       { type: 'hoop', p: [road(-1), road(1) + 10], abs: 120, r: 2.2, float: true, color: '#00e5ff' }, { type: 'hoop', p: [road(0), road(1)], abs: 95, r: 2.2, float: true, color: '#00e5ff' },
@@ -425,9 +425,9 @@ const STADIUM = {
   ],
   tracks: [
     { name: 'Stadium GP', about: 'Pro-style track on the pitch: ladders, a dive gate, hoops, and out through the tunnels.', spawn: [0, -28], gates: [
-      { p: [0, -40], w: 3, h: 2.4, color: '#ff2f6d' }, { p: [-30, -62], color: '#ff2f6d' }, { p: [-30, -62 - 0.01], y0: 2.2, color: '#00e5ff', yaw: -2.2 },
+      { p: [0, -40], w: 3, h: 2.4, color: '#ff2f6d', led: true }, { type: 'ladder', p: [-30, -62], color: '#00e5ff', led: true },
       { type: 'dive', p: [-60, -40], y0: 6, color: '#ffd000' }, { type: 'hoop', p: [-40, -14], r: 1.4, color: '#ff2f6d' },
-      { p: [0, -40 + 52 + 4], w: 3, h: 3, color: '#00e5ff' }, { type: 'flag', p: [30, 10], w: 4, color: '#ff2f6d' },
+      { p: [0, -40 + 52 + 4], w: 3, h: 3, color: '#00e5ff' }, { type: 'flag', p: [30, 0], w: 4, color: '#ff2f6d' },
       { type: 'hoop', p: [55, -25], r: 1.4, y0: 4, color: '#00e5ff' }, { p: [40, -70], color: '#ffd000' }, { p: [15, -75], y0: 2.5, color: '#ff2f6d' }] },
     { name: 'Skate Line', about: 'Sprint through the skatepark: bowl, half-pipe, pyramid and the quarter wall.', sprint: true, spawn: [SK[0] + 30, SK[1] + 26], gates: [
       { type: 'hoop', p: [SK[0] + 22, SK[1] + 14], abs: 2.2, r: 1.3, float: true, color: '#39d353' }, { type: 'hoop', p: [SK[0] - 2, SK[1] + 14], abs: 1.6, r: 1.3, float: true, color: '#39d353' },
@@ -451,4 +451,103 @@ const STADIUM = {
   scenery: buildStadium,
 };
 
-export const MAPS_EXTRA = { city: CITY, coast: COAST, stadium: STADIUM };
+// ====================================================================== ARENA (indoor league venue)
+const HX = 74, HZ = 38, ROOF = 22;
+function buildArena(K) {
+  const { THREE, scene, R, addBox, addCyl, addCol, addObj, shadowy, canvasTex, mats } = K;
+  // polished floor with tape lines, start grid and centre logo
+  const floor = canvasTex(2048, (x, s) => {
+    const m = s / (2 * HX), px = v => (v + HX) * m, pz = v => (v + HZ) * m + (s - 2 * HZ * m) / 2;
+    x.fillStyle = '#34363c'; x.fillRect(0, 0, s, s);
+    for (let i = 0; i < 4000; i++) { x.fillStyle = `rgba(255,255,255,${Math.random() * 0.025})`; x.fillRect(Math.random() * s, Math.random() * s, 30, 3); }
+    x.strokeStyle = 'rgba(255,210,0,.55)'; x.lineWidth = 4; x.strokeRect(px(-HX + 3), pz(-HZ + 3), (2 * HX - 6) * m, (2 * HZ - 6) * m);
+    x.fillStyle = 'rgba(255,255,255,.08)'; x.font = `900 ${18 * m}px system-ui`; x.textAlign = 'center'; x.fillText('FPV FORGE ARENA', px(0), pz(4));
+    for (let k = 0; k < 4; k++) { x.strokeStyle = '#ffffff'; x.lineWidth = 3; x.strokeRect(px(-62), pz(-4.5 + k * 3), 2.2 * m, 2.2 * m); x.fillStyle = '#fff'; x.font = `700 ${1.2 * m}px system-ui`; x.fillText(k + 1, px(-60.9), pz(-3 + k * 3)); }
+  }, 1);
+  floor.wrapS = floor.wrapT = THREE.ClampToEdgeWrapping;
+  const fm = new THREE.Mesh(new THREE.PlaneGeometry(2 * HX, 2 * HX), new THREE.MeshStandardMaterial({ map: floor, roughness: 0.35, metalness: 0.1 }));
+  fm.rotation.x = -Math.PI / 2; fm.position.y = 0.02; fm.receiveShadow = true; scene.add(fm);
+  // hall: walls, roof, trusses + light rigs (light comes from the rigs, not the sky)
+  const wallTex = canvasTex(128, (x, s) => { for (let i = 0; i < 16; i++) { x.fillStyle = i % 2 ? '#8d95a6' : '#a3abbb'; x.fillRect(i * 8, 0, 8, s); } }, 1);
+  const wallM = new THREE.MeshLambertMaterial({ map: wallTex, color: '#9aa3b5', emissive: '#1b1f29' });
+  addBox(0, ROOF / 2, -HZ - 0.5, 2 * HX + 2, ROOF, 1, 0, wallM, { tile: [4, 22] }); addBox(0, ROOF / 2, HZ + 0.5, 2 * HX + 2, ROOF, 1, 0, wallM, { tile: [4, 22] });
+  addBox(-HX - 0.5, ROOF / 2, 0, 1, ROOF, 2 * HZ, 0, wallM, { tile: [4, 22] }); addBox(HX + 0.5, ROOF / 2, 0, 1, ROOF, 2 * HZ, 0, wallM, { tile: [4, 22] });
+  addCol({ t: 'box', c: [0, ROOF + 0.5, 0], h: [HX + 1, 0.5, HZ + 1], cs: 1, sn: 0, r: 90, mu: 0.6 });
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2 * HX + 2, 1, 2 * HZ + 2), new THREE.MeshLambertMaterial({ color: '#1a1c22' })); roof.position.y = ROOF + 0.5; scene.add(roof);
+  const truss = new THREE.MeshBasicMaterial({ color: '#5b6270', wireframe: true }), lamp = new THREE.MeshBasicMaterial({ color: '#f4f7ff' });
+  for (let x = -HX + 8; x <= HX - 8; x += 12) {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 2 * HZ, 1, 2, 24), truss); t.position.set(x, ROOF - 1.4, 0); scene.add(t);
+    addCol({ t: 'box', c: [x, ROOF - 1.4, 0], h: [0.6, 0.8, HZ], cs: 1, sn: 0, r: HZ + 1, mu: 0.6 });
+    for (let z = -HZ + 8; z <= HZ - 8; z += 10) { const l = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.15, 3), lamp); l.position.set(x, ROOF - 2.3, z); scene.add(l); }
+  }
+  // LED strips round the walls + a big screen
+  const ledCols = ['#ff2f6d', '#00e5ff', '#7a5cff', '#39ff88'];
+  for (let i = 0; i < 4; i++) { const m = new THREE.MeshBasicMaterial({ color: ledCols[i] }); const b = new THREE.Mesh(new THREE.BoxGeometry(2 * HX, 0.25, 0.1), m); b.position.set(0, 3 + i * 4.5, -HZ + 0.05); scene.add(b); const b2 = b.clone(); b2.position.z = HZ - 0.05; scene.add(b2); }
+  const scr = canvasTex(512, (x, s) => { const g = x.createLinearGradient(0, 0, s, s); g.addColorStop(0, '#0b1d3a'); g.addColorStop(1, '#3a0b2e'); x.fillStyle = g; x.fillRect(0, 0, s, s); x.fillStyle = '#fff'; x.font = '900 64px system-ui'; x.textAlign = 'center'; x.fillText('LIVE', s / 2, s * 0.42); x.font = '700 34px system-ui'; x.fillStyle = '#ffd000'; x.fillText('FPV FORGE LEAGUE', s / 2, s * 0.6); }, 1);
+  const sm = new THREE.Mesh(new THREE.PlaneGeometry(20, 11), new THREE.MeshBasicMaterial({ map: scr })); sm.position.set(HX - 0.05, 12, 0); sm.rotation.y = -Math.PI / 2; scene.add(sm);
+  // bleachers along the north wall
+  const seatM = new THREE.MeshLambertMaterial({ color: '#3b4a6b' });
+  for (let t = 0; t < 4; t++) addBox(10, 0.6 + t * 1.1, HZ - 2 - t * 1.4, 80, 1.2 + t * 2.2, 1.6, 0, seatM);
+  // pilot pit with safety net, desks and screens
+  const net = new THREE.MeshLambertMaterial({ color: '#111318', transparent: true, opacity: 0.45 });
+  addBox(-56, 2.5, -24, 0.2, 5, 16, 0, net); addBox(-64, 2.5, -16, 16, 5, 0.2, 0, net);
+  for (let i = 0; i < 4; i++) { addBox(-66 + i * 3.4, 0.75, -26, 2.6, 0.08, 1, 0, mats.white); const sc = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.65), new THREE.MeshBasicMaterial({ color: '#2f6bff' })); sc.position.set(-66 + i * 3.4, 1.25, -26.3); scene.add(sc); }
+  // container tunnel: two stacks with one container bridging across (fly over AND under)
+  const cont = ['#b8452e', '#2e6fb8', '#d9a21b'].map(c => new THREE.MeshLambertMaterial({ color: c, map: K.rustTex }));
+  for (const zc of [-9, 9]) { addBox(0, 1.3, zc, 2.45, 2.6, 6.1, 0, cont[0]); addBox(0, 3.9, zc, 2.45, 2.6, 6.1, 0, cont[1]); }
+  addBox(0, 6.5, 0, 2.45, 2.6, 24.2, 0, cont[2]);
+  addBox(32, 1.3, -22, 12.2, 2.6, 2.45, 0, cont[1]); addBox(-30, 1.3, 20, 6.1, 2.6, 2.45, 0.4, cont[0]);
+  // scaffold tower with a platform
+  const scaf = new THREE.MeshBasicMaterial({ color: '#c9ced8', wireframe: true });
+  const st = new THREE.Mesh(new THREE.BoxGeometry(4, 10, 4, 2, 5, 2), scaf); st.position.set(42, 5, 14); scene.add(st);
+  addCol({ t: 'box', c: [42, 5, 14], h: [2, 5, 2], cs: 1, sn: 0, r: 6, mu: 0.6 });
+  addBox(42, 10.1, 14, 4.4, 0.2, 4.4, 0, mats.metal);
+  // inflatable pylons to slalom round
+  const inf = new THREE.MeshLambertMaterial({ color: '#ff6a00' });
+  for (const [x, z] of [[-10, -26], [12, -28], [-48, 24]]) { addCyl(x, z, 1.2, 0, 4, inf, 16); }
+}
+const ARENA = {
+  name: 'Arena', about: 'Indoor league venue: LED gates, inflatable arches, a container tunnel and a scaffold dive under the roof lights.',
+  height: () => 0, water: null, sky: '#07080c', fog: [80, 320], pad: [-61, -3], pilot: [-62, 1.7, -24], size: 600, seg: 30,
+  light: { sky: '#c4cce0', ground: '#3a3d46', hemi: 1.1, sun: 0.8, sunColor: '#dfe6ff' },
+  color(c) { c.set('#2a2c31'); },
+  spots: [
+    { name: 'Start grid', pos: [-61, 0, -3], yaw: -Math.PI / 2 },
+    { name: 'Pilot pit', pos: [-62, 0, -20], yaw: -Math.PI / 2 },
+    { name: 'Scaffold top', pos: [42, 10.3, 14], yaw: Math.PI / 2 },
+    { name: 'Container tunnel', pos: [-14, 0, 0], yaw: -Math.PI / 2 },
+  ],
+  tracks: [
+    { name: 'Arena League', about: 'Pro league layout: LED gates, over-and-under the container tunnel, a ladder, the scaffold dive and a split-S.', spawn: [-61, 0], gates: [
+      { type: 'arch', p: [-48, 0], r: 3.2, yaw: -Math.PI / 2, color: '#ff2f6d', led: true },
+      { p: [-30, -14], led: true, color: '#00e5ff' },
+      { p: [0, 0], yaw: -Math.PI / 2, abs: 8.2, hang: true, w: 2.6, h: 2.4, led: true, color: '#7a5cff' },   // over the top of the tunnel
+      { p: [-3, 0], yaw: Math.PI / 2, abs: 0.25, hang: true, w: 2.2, h: 2.2, led: true, color: '#7a5cff' },  // ...then back underneath
+      { type: 'ladder', p: [-24, 20], led: true, color: '#39ff88' },
+      { p: [20, 26], led: true, color: '#00e5ff' },
+      { type: 'dive', p: [46.5, 14], y0: 9.5, led: true, color: '#ffd000' },
+      { type: 'splits', p: [40, -10], led: true, color: '#ff2f6d' },
+      { p: [12, -22], led: true, color: '#00e5ff' },
+      { type: 'hoop', p: [-18, -18], y0: 3.5, led: true, color: '#39ff88' }] },
+    { name: 'Arena Club', about: 'Club spec layout: start arch, flag slalom, ladder, hurdle, dive gate and a hairpin back to the finish.', spawn: [-61, -6], gates: [
+      { type: 'arch', p: [-48, -6], r: 3.2, yaw: -Math.PI / 2, color: '#00b3ff' },
+      { type: 'flag', p: [-30, -20], color: '#ffd000' }, { type: 'flag', p: [-14, -12], color: '#ffd000' }, { type: 'flag', p: [6, -20], color: '#ffd000' },
+      { type: 'ladder', p: [28, -10], color: '#ff6a00' },
+      { p: [52, -4], y0: 0, w: 3.2, h: 1.1, color: '#ff2f6d' },                          // hurdle: low and wide
+      { type: 'dive', p: [55, 20], y0: 6, color: '#00b3ff' },
+      { type: 'arch', p: [25, 28], r: 2.8, color: '#ff2f6d' },
+      { type: 'flag', p: [-8, 26], color: '#ffd000' }, { p: [-36, 14], color: '#ff6a00' }] },
+  ],
+  gaps: [
+    { name: 'Container tunnel', p: [0, 2.6, 0], yaw: Math.PI / 2, w: 11.5, h: 5, pts: 400 },
+    { name: 'Over the containers', p: [0, 9.5, 0], yaw: Math.PI / 2, w: 24, h: 3, pts: 200 },
+  ],
+  challenges: [
+    { id: 'a_league', type: 'track', name: 'League qualifier', about: 'One lap of Arena League. Beat the qualifying times.', track: 'Arena League', medals: [24, 32, 45] },
+    { id: 'a_land', type: 'land', name: 'Scaffold perch', about: 'Take off from the grid and land on top of the scaffold tower.', start: { pos: [-61, 0, -3], yaw: -Math.PI / 2 }, target: [42, 14], targetY: 10.2, radius: 2, medals: [10, 15, 24] },
+    { id: 'a_tricks', type: 'score', name: 'Indoor trick attack', about: 'Most freestyle points in 60 seconds, under the roof.', time: 60, start: { pos: [-14, 0, 0], yaw: -Math.PI / 2 }, medals: [5000, 3000, 1300] },
+  ],
+  scenery: buildArena,
+};
+
+export const MAPS_EXTRA = { city: CITY, coast: COAST, stadium: STADIUM, arena: ARENA };

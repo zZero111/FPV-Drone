@@ -75,6 +75,10 @@ export const TRACKS = [
     { type: 'hoop', p: river(15), abs: W_ + 1.3, r: 1.3, color: '#2fd0ff' }, { p: [riverX(-35) - 8.5, -35], abs: W_, w: 2.4, h: 2.2, color: '#2fd0ff' },
     { p: river(-100), abs: W_, w: 2.4, h: 2, color: '#2fd0ff' }, { type: 'hoop', p: river(-165), abs: W_ + 1.3, r: 1.3, color: '#2fd0ff' },
     { type: 'flag', p: [338, -110], color: '#2fd0ff' }, { p: [352, 0], color: '#2fd0ff' }, { type: 'flag', p: [335, 95], color: '#2fd0ff' }] },
+  { name: 'Club Spec Track', about: 'Laid out like a real club race: start arch, flag slalom, ladder, dive gate, hurdle and a split-S before the finish.', spawn: [86, -4], gates: [
+    { type: 'arch', p: [88, -16], r: 3, color: '#00b3ff' }, { type: 'flag', p: [102, -30], color: '#ffd000' }, { type: 'flag', p: [88, -44], color: '#ffd000' },
+    { type: 'flag', p: [102, -58], color: '#ffd000' }, { type: 'ladder', p: [118, -74], color: '#ff6a00' }, { type: 'dive', p: [126, -46], y0: 6, color: '#00b3ff' },
+    { p: [122, -24], w: 3.2, h: 1.1, color: '#ff2f6d' }, { type: 'splits', p: [106, -4], color: '#ff6a00' }] },
   { name: 'Sky Rings', hidden: true, sprint: true, about: 'Challenge course', spawn: [0, 6], gates: [
     { type: 'hoop', p: [0, -20], abs: 4, r: 1.6, float: true, color: '#ffd000' }, { type: 'hoop', p: [12, -45], abs: 9, r: 1.6, float: true, color: '#ffd000' },
     { type: 'hoop', p: [40, -60], abs: 14, r: 1.6, float: true, color: '#ffd000' }, { type: 'hoop', p: [60, -30], abs: 20, r: 1.6, float: true, color: '#ffd000' },
@@ -119,7 +123,8 @@ export function nearTrack(x, z, r, tracks = TRACKS) {
   return false;
 }
 
-export function buildWorld(quality = 'high', mapId = 'valley') {
+export function buildWorld(quality = 'high', mapId = 'valley', opts = {}) {
+  const GS = opts.gateScale ?? 1.4; // gate size multiplier (bigger = easier)
   const MAP = MAPS[mapId] || MAPS.valley;
   const H = MAP.height, WL = MAP.water ?? -1000;
   const scene = new THREE.Scene();
@@ -130,8 +135,9 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
   const R = rng(1234);
 
   // ---- lights
-  const hemi = new THREE.HemisphereLight('#d7ecff', '#56703a', 1.1); scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#fff3dc', 2.2);
+  const LT = MAP.light || {};
+  const hemi = new THREE.HemisphereLight(LT.sky || '#d7ecff', LT.ground || '#56703a', LT.hemi ?? 1.1); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(LT.sunColor || '#fff3dc', LT.sun ?? 2.2);
   sun.position.set(60, 120, 40);
   if (quality === 'high') {
     sun.castShadow = true;
@@ -264,11 +270,13 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: numberTex(n), side: THREE.DoubleSide }));
     m.position.set(x, y, z); m.rotation.y = yaw; addObj(m);
   }
-  const gateMat = color => new THREE.MeshLambertMaterial({ color, emissive: '#000000' });
+  // LED gates glow in their colour; the next gate lights up green
+  const gateMat = (color, led) => new THREE.MeshLambertMaterial({ color: led ? '#222' : color, emissive: led ? color : '#000000', emissiveIntensity: led ? 1.2 : 1 });
+  const gateBase = (o) => o.led ? (o.color || '#ff2f6d') : '#000000';
   const basis = yaw => { const cs = Math.cos(yaw), sn = Math.sin(yaw); return { cs, sn, fwd: [-sn, 0, -cs], right: [cs, 0, -sn] }; };
   // square gate. o: { y0 (bottom above ground) | abs (bottom world height), w, h, color, hang (no posts) }
   function frameGate(x, z, yaw, o = {}) {
-    const t = 0.12, w = o.w || 1.6, h = o.h || 1.6, mat = gateMat(o.color || '#ff6a00');
+    const t = o.led ? 0.18 : 0.12, w = o.w || 1.6, h = o.h || 1.6, mat = gateMat(o.color || '#ff6a00', o.led);
     const g0 = H(x, z), bot = o.abs ?? g0 + (o.y0 || 0);
     const { cs, sn, fwd, right } = basis(yaw);
     const loc = lx => [x + lx * cs, z - lx * sn];
@@ -281,11 +289,25 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
     if (bot - g0 > 0.2 || o.hang) addBox(x, bot - t / 2, z, w + 2 * t, t, t, yaw, mat);
     const n = gates.length + 1;
     sign(n, x, bot + h + t + 0.32, z, yaw);
-    gates.push({ c: [x, bot + h / 2, z], fwd, right, up: [0, 1, 0], w, h, mat, n });
+    gates.push({ c: [x, bot + h / 2, z], fwd, right, up: [0, 1, 0], w, h, mat, n, led: !!o.led, base: gateBase(o) });
+  }
+  // inflatable arch (start/finish and big sweepers at real race events). o: { r, color }
+  function archGate(x, z, yaw, o = {}) {
+    const r = o.r || 2.6, g0 = H(x, z), tube = Math.max(0.25, r * 0.12), mat = gateMat(o.color || '#ff2f6d', o.led);
+    const { cs, sn, fwd, right } = basis(yaw);
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 12, 36, Math.PI), mat); arch.position.set(x, g0, z); arch.rotation.y = yaw; addObj(shadowy(arch));
+    const band = new THREE.Mesh(new THREE.TorusGeometry(r, tube * 1.02, 6, 36, Math.PI), new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 }));
+    band.scale.set(1, 1, 0.25); band.position.copy(arch.position); band.rotation.y = yaw; addObj(band);
+    for (let k = 0; k < 12; k++) { const a = (k + 0.5) / 12 * Math.PI, lx = Math.cos(a) * r, ly = Math.sin(a) * r, seg = Math.PI * r / 12;
+      addBox(x + lx * cs, g0 + ly, z - lx * sn, Math.abs(Math.sin(a)) * seg + tube * 2, Math.abs(Math.cos(a)) * seg + tube * 2, tube * 2, yaw, null); }
+    for (const sd of [-1, 1]) addBox(x + sd * r * cs, g0 + 0.15, z - sd * r * sn, tube * 3, 0.3, tube * 3, yaw, mats.pad);
+    const n = gates.length + 1;
+    sign(n, x, g0 + r + tube + 0.45, z, yaw, 0.8);
+    gates.push({ c: [x, g0 + r * 0.45, z], fwd, right, up: [0, 1, 0], w: 2 * r * 0.85, h: r * 0.9, mat, n, led: !!o.led, base: gateBase(o) });
   }
   // round hoop on a stand. o: { y0 = height of hoop centre above ground, r }
   function hoopGate(x, z, yaw, o = {}) {
-    const r = o.r || 1.1, g0 = H(x, z), cy = o.abs ?? g0 + (o.y0 || r + 0.6), mat = gateMat(o.color || '#00b3ff');
+    const r = o.r || 1.1, g0 = H(x, z), cy = o.abs ?? g0 + Math.max(o.y0 || 0, r + 0.6), mat = gateMat(o.color || '#00b3ff', o.led);
     const { cs, sn, fwd, right } = basis(yaw);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.07, 8, 40), mat); ring.position.set(x, cy, z); ring.rotation.y = yaw; addObj(shadowy(ring));
     for (let k = 0; k < 14; k++) { // collision: short segments around the ring
@@ -296,7 +318,7 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
     const n = gates.length + 1;
     sign(n, x, cy + r + 0.35, z, yaw);
     if (!o.float) addBox(x, cy + r + 0.08, z, 0.03, 0.08, 0.03, yaw, mats.metal);
-    gates.push({ c: [x, cy, z], fwd, right, up: [0, 1, 0], w: 2 * r, h: 2 * r, round: r, mat, n });
+    gates.push({ c: [x, cy, z], fwd, right, up: [0, 1, 0], w: 2 * r, h: 2 * r, round: r, mat, n, led: !!o.led, base: gateBase(o) });
   }
   // two flag poles: fly between them. o: { w (gap), color }
   function flagGate(x, z, yaw, o = {}) {
@@ -311,17 +333,17 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
     }
     const n = gates.length + 1;
     sign(n, x + w / 2 * cs, g0 + FH + 0.4, z - w / 2 * sn, yaw, 0.5);
-    gates.push({ c: [x, g0 + FH / 2, z], fwd, right, up: [0, 1, 0], w: w - 0.1, h: FH, mat: flagMat, n });
+    gates.push({ c: [x, g0 + FH / 2, z], fwd, right, up: [0, 1, 0], w: w - 0.1, h: FH, mat: flagMat, n, base: '#000000' });
   }
   // horizontal gate on a scaffold: dive down through it. o: { y0 = height above ground }
   function diveGate(x, z, o = {}) {
-    const t = 0.12, w = o.w || 1.8, g0 = H(x, z), y = g0 + (o.y0 || 7), mat = gateMat(o.color || '#00b3ff');
+    const t = o.led ? 0.16 : 0.12, w = o.w || 1.8, g0 = H(x, z), y = g0 + (o.y0 || 7), mat = gateMat(o.color || '#00b3ff', o.led);
     addBox(x, y, z - w / 2 - t / 2, w + 2 * t, t, t, 0, mat); addBox(x, y, z + w / 2 + t / 2, w + 2 * t, t, t, 0, mat);
     addBox(x - w / 2 - t / 2, y, z, t, t, w, 0, mat); addBox(x + w / 2 + t / 2, y, z, t, t, w, 0, mat);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) addCyl(x + sx * (w / 2 + t), z + sz * (w / 2 + t), 0.05, g0 - 0.3, y - t / 2, mats.metal, 6);
     const n = gates.length + 1;
     sign(n, x, y + 0.45, z - w / 2 - t, 0, 0.6);
-    gates.push({ c: [x, y, z], fwd: [0, -1, 0], right: [1, 0, 0], up: [0, 0, -1], w, h: w, mat, n });
+    gates.push({ c: [x, y, z], fwd: [0, -1, 0], right: [1, 0, 0], up: [0, 0, -1], w, h: w, mat, n, led: !!o.led, base: gateBase(o) });
   }
 
   // ---- trees (instanced) helper: list of { x, z, y, h, pine }
@@ -531,17 +553,35 @@ export function buildWorld(quality = 'high', mapId = 'valley') {
   const tracks = MAP.tracks.map(T => {
     cap = { cols: [], meshes: [] }; gates = [];
     const L = T.gates, N = L.length;
+    const list = [];
     L.forEach((g, i) => {
       let yaw = g.yaw;
       if (yaw === undefined) { // face along the racing line: from previous gate towards next
         const a = T.sprint && i === 0 ? T.spawn : L[(i + N - 1) % N].p, c = T.sprint && i === N - 1 ? g.p.map((v, k) => 2 * v - L[i - 1].p[k]) : L[(i + 1) % N].p;
         yaw = Math.atan2(-(c[0] - a[0]), -(c[1] - a[1]));
       }
+      const k = g.hang || g.fixed ? 1 : GS;
+      const sc = { ...g, yaw };
+      if (g.type === 'hoop') sc.r = (g.r || 1.1) * k;
+      else if (g.type === 'flag') sc.w = (g.w || 3.2) * k;
+      else if (g.type === 'dive') sc.w = (g.w || 1.8) * k;
+      else if (g.type === 'arch') sc.r = (g.r || 2.6) * Math.min(k, 1.2);
+      else { sc.w = (g.w || 1.6) * k; sc.h = (g.h || 1.6) * k; }
+      if (g.type === 'ladder') { // three stacked gates: up through the bottom, back through the middle, out the top
+        const step = sc.h + 0.35;
+        for (let j = 0; j < 3; j++) list.push({ ...sc, type: 'gate', y0: (g.y0 || 0) + j * step, yaw: yaw + (j % 2) * Math.PI });
+      } else if (g.type === 'splits') { // split-S: through the top one way, roll and dive back under through the bottom
+        list.push({ ...sc, type: 'gate', y0: (g.y0 || 0) + sc.h + 0.8 }); list.push({ ...sc, type: 'gate', y0: g.y0 || 0, yaw: yaw + Math.PI });
+      } else list.push(sc);
+    });
+    list.forEach(g => {
+      const yaw = g.yaw;
       const kind = g.type || 'gate';
       if (kind === 'gate') frameGate(g.p[0], g.p[1], yaw, g);
       else if (kind === 'hoop') hoopGate(g.p[0], g.p[1], yaw, g);
       else if (kind === 'flag') flagGate(g.p[0], g.p[1], yaw, g);
       else if (kind === 'dive') diveGate(g.p[0], g.p[1], g);
+      else if (kind === 'arch') archGate(g.p[0], g.p[1], yaw, g);
     });
     // a little length estimate for medal times
     let len = 0; for (let i = 1; i < gates.length; i++) len += Math.hypot(...[0, 1, 2].map(k => gates[i].c[k] - gates[i - 1].c[k]));

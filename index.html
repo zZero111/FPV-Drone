@@ -177,6 +177,9 @@ body.flying #chatFeed { display: block; }
 details summary { cursor: pointer; color: var(--accent); font-weight: 700; margin: 4px 0; }
 .tg { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 @media (max-height: 520px) { #mpBoard { top: 170px; } #countdown { font-size: 64px; } }
+#wrongWay { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); display: none; pointer-events: none; z-index: 8; text-align: center; font: 900 44px system-ui; color: #fff; background: rgba(200,20,30,.82); padding: 8px 22px; border-radius: 12px; letter-spacing: 2px; animation: blink .5s steps(2) infinite; }
+#wrongWay small { display: block; font: 700 14px system-ui; letter-spacing: 0; }
+@media (max-height: 520px) { #wrongWay { font-size: 30px; top: 20%; } }
 #toast { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%) translateY(20px); background: rgba(10,12,16,.88); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translateX(-50%); }
 #rotateHint { display: none; position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.85); padding: 12px 18px; border-radius: 12px; z-index: 15; pointer-events: none; text-align: center; }
@@ -313,6 +316,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
 <div id="mpBoard"></div>
 <div id="chatFeed"></div>
 <div id="countdown"></div>
+<div id="wrongWay"></div>
 <div id="mpResults"><div class="card"><h2 id="mpResTitle"></h2><div id="mpResBody"></div><div class="btns"><button id="mpResClose" class="primary">OK</button></div></div></div>
 <div id="mpCard"><div class="card wide">
   <h2>👥 Multiplayer</h2>
@@ -356,7 +360,8 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <select id="mapSel"></select>
     <div id="modeTabs"><button data-m="race">🏁 Race</button><button data-m="freestyle">🤸 Freestyle</button><button data-m="challenge">🏅 Challenges</button><button data-m="free">🕊️ Free fly</button></div>
     <div class="modePanel" data-m="race"><select id="trackSel"></select><div id="trackAbout" class="muted"></div>
-      <label class="chk"><input id="ghostChk" type="checkbox"> Race my best-lap ghost</label></div>
+      <label class="chk"><input id="ghostChk" type="checkbox"> Race my best-lap ghost</label>
+      <div class="row"><span class="grow muted">Gate size</span><select id="gateSizeSel" style="width:auto"><option value="1">Real size</option><option value="1.4">Big</option><option value="1.8">Huge</option></select></div></div>
     <div class="modePanel" data-m="freestyle"><p class="muted">Chain tricks within 3 s for a combo multiplier. Repeating a trick in the same combo is worth half, so mix it up. Crashing loses the combo.</p>
       <details><summary>Trick guide</summary><div id="trickGuide"></div></details></div>
     <div class="modePanel" data-m="challenge"><div id="chalList"></div></div>

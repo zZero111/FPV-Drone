@@ -17,7 +17,7 @@ const fmtTime = t => { if (t == null) return '--:--.--'; const m = Math.floor(t 
 
 // ---------------- persistent state ----------------
 const SAVE_KEY = 'fpvforge.v1';
-const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, pilotName: '', map: 'valley', gameMode: 'race', look: 'digital', ghost: true, tiltComp: true, rateProfile: 'intermediate', view: 'fpv', staticFx: true };
+const DEFAULT_SETTINGS = { fov: 118, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', sound: true, wind: 2, gusts: true, crash: 'tough', sticks: true, mode: 'easy', track: 0, autoRespawn: true, touchSens: 1, pilotName: '', gateScale: 1.4, map: 'valley', gameMode: 'race', look: 'digital', ghost: true, tiltComp: true, rateProfile: 'intermediate', view: 'fpv', staticFx: true };
 let state = { trackByMap: {}, chal: {}, ghosts: {}, touch: clone(DEFAULT_TOUCH), build: defaultBuild(), tune: clone(DEFAULT_TUNE), settings: clone(DEFAULT_SETTINGS), pad: clone(DEFAULT_PAD), saved: [], best: {} };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
@@ -448,9 +448,10 @@ function disposeWorld() {
   world = null;
 }
 function ensureWorld() {
-  if (world && world.map === state.settings.map) return;
+  if (world && world.map === state.settings.map && world.gateScale === state.settings.gateScale) return;
   disposeWorld();
-  world = buildWorld(state.settings.quality, state.settings.map);
+  world = buildWorld(state.settings.quality, state.settings.map, { gateScale: state.settings.gateScale });
+  world.gateScale = state.settings.gateScale;
   world.scene.environment = ENV_MAP;
   // challenge target marker (landing pads / finish zones)
   {
@@ -823,8 +824,8 @@ function backToGarage() {
 }
 function togglePause(on) { paused = on ?? !paused; document.body.classList.toggle('paused', paused); if (paused) syncCamTilt(); }
 function updateGatePortals() {
-  world.tracks.forEach(t => t.gates.forEach(g => { g.portal.visible = false; g.mat.emissive.set('#000000'); }));
-  world.gates.forEach((g, i) => { const nx = i === lap.next; g.portal.visible = nx; g.mat.emissive.set(nx ? '#553300' : '#000000'); });
+  world.tracks.forEach(t => t.gates.forEach(g => { g.portal.visible = false; g.mat.emissive.set(g.base || '#000000'); }));
+  world.gates.forEach((g, i) => { const nx = i === lap.next; g.portal.visible = nx; g.mat.emissive.set(nx ? (g.led ? '#39ff88' : '#553300') : (g.base || '#000000')); });
 }
 // respawn: Easy mode drops you back in the air just before the last gate you passed; other modes go back to the start
 function respawn() {
@@ -875,14 +876,26 @@ const MODE_NAME = { easy: 'EASY', angle: 'ANGLE', horizon: 'HORIZON', acro: 'ACR
 function cycleMode() { const m = ['easy', 'angle', 'horizon', 'acro']; quad.mode = m[(m.indexOf(quad.mode) + 1) % 4];
   if (quad.mode === 'easy') quad.landed = !!quad.contactNow; state.settings.mode = quad.mode; save(); toast({ easy: 'EASY: self-level + height hold', angle: 'ANGLE: self-level', horizon: 'HORIZON: self-level, flips on full stick', acro: 'ACRO: full manual (real FPV)' }[quad.mode], 1600); }
 
+let wrongT = 0, wrongMsg = '', wrongFlash = 0, missCool = 0;
+function gateHit(g, a, b, back) { // did a->b pass through gate g (forward, or backward if back)?
+  const d0 = (a[0] - g.c[0]) * g.fwd[0] + (a[1] - g.c[1]) * g.fwd[1] + (a[2] - g.c[2]) * g.fwd[2];
+  const d1 = (b[0] - g.c[0]) * g.fwd[0] + (b[1] - g.c[1]) * g.fwd[1] + (b[2] - g.c[2]) * g.fwd[2];
+  if (back ? !(d0 > 0 && d1 <= 0) : !(d0 < 0 && d1 >= 0)) return false;
+  const t = d0 / (d0 - d1), p = [0, 1, 2].map(k => a[k] + (b[k] - a[k]) * t - g.c[k]);
+  const lr = p[0] * g.right[0] + p[1] * g.right[1] + p[2] * g.right[2], lu = p[0] * g.up[0] + p[1] * g.up[1] + p[2] * g.up[2];
+  return g.round ? Math.hypot(lr, lu) <= g.round + 0.15 : Math.abs(lr) <= g.w / 2 + 0.15 && Math.abs(lu) <= g.h / 2 + 0.15;
+}
 function checkGates(prev, cur) {
   const g = world.gates[lap.next]; if (!g) return;
+  if (gateHit(g, prev, cur, true)) { wrongMsg = `Wrong way through gate ${lap.next + 1}! Go through the other side`; wrongFlash = 2.2; input.rumble(0.4, 120); }
+  missCool -= 1 / 60;
+  if (lap.running && missCool <= 0) world.gates.forEach((o, i) => { if (i !== lap.next && gateHit(o, prev, cur, false)) { missCool = 1.5; toast(`Gate ${i + 1} isn't next: find gate ${lap.next + 1}`, 1600); } });
   const d0 = (prev[0] - g.c[0]) * g.fwd[0] + (prev[1] - g.c[1]) * g.fwd[1] + (prev[2] - g.c[2]) * g.fwd[2];
   const d1 = (cur[0] - g.c[0]) * g.fwd[0] + (cur[1] - g.c[1]) * g.fwd[1] + (cur[2] - g.c[2]) * g.fwd[2];
   if (!(d0 < 0 && d1 >= 0)) return;
   const t = d0 / (d0 - d1), p = [prev[0] + (cur[0] - prev[0]) * t - g.c[0], prev[1] + (cur[1] - prev[1]) * t - g.c[1], prev[2] + (cur[2] - prev[2]) * t - g.c[2]];
   const lr = p[0] * g.right[0] + p[1] * g.right[1] + p[2] * g.right[2], lu = p[0] * g.up[0] + p[1] * g.up[1] + p[2] * g.up[2];
-  if (g.round ? Math.hypot(lr, lu) > g.round : (Math.abs(lr) > g.w / 2 || Math.abs(lu) > g.h / 2)) return;
+  if (g.round ? Math.hypot(lr, lu) > g.round + 0.15 : (Math.abs(lr) > g.w / 2 + 0.15 || Math.abs(lu) > g.h / 2 + 0.15)) return;
   const now = quad.time, T = world.tracks[world.track], N = world.gates.length;
   // respawn point: a few metres before this gate (or above a dive gate)
   if (g.fwd[1] === 0) lap.respawn = { pos: [g.c[0] - g.fwd[0] * 4, g.c[1], g.c[2] - g.fwd[2] * 4], yaw: Math.atan2(-g.fwd[0], -g.fwd[2]) };
@@ -1069,6 +1082,19 @@ function flyFrame(dt) {
     $('#recOsd').innerHTML = state.settings.look === 'analog' ? `<span>CH 5 · 5.8G · 400mW</span><span>RSSI ${'▮'.repeat(Math.max(1, Math.round(5 * (1 - breakup))))}${'▯'.repeat(5 - Math.max(1, Math.round(5 * (1 - breakup))))}</span>` : `<span class="rec">● REC ${mm}:${ss}</span><span>HD 1080p · 60fps · ${(28 + 12 * Math.random()).toFixed(0)}ms</span>`;
   }
   freestyleHud(); challengeHud();
+  { // WRONG WAY: flying away from the next gate during a lap / race
+    const g = world.gates[lap.next], racing = lap.running || (mpEvent && !mpEvent.over && mpEvent.phase === 'go' && mpEvent.def.kind === 'race');
+    const sp = Math.hypot(...quad.v);
+    if (g && racing && quad.armed && sp > 4) {
+      const to = [g.c[0] - quad.p[0], g.c[1] - quad.p[1], g.c[2] - quad.p[2]], d = Math.hypot(...to) || 1;
+      const dot = (quad.v[0] * to[0] + quad.v[1] * to[1] + quad.v[2] * to[2]) / (d * sp);
+      if (dot < -0.35 && d > 6) wrongT += dt; else wrongT = Math.max(0, wrongT - dt * 2);
+    } else wrongT = Math.max(0, wrongT - dt * 2);
+    wrongFlash = Math.max(0, wrongFlash - dt);
+    const ww = $('#wrongWay');
+    if (wrongFlash > 0 || wrongT > 1.1) { ww.style.display = 'block'; ww.innerHTML = `WRONG WAY<small>${wrongFlash > 0 ? wrongMsg : `Turn around: gate ${lap.next + 1} is behind you`}</small>`; }
+    else ww.style.display = 'none';
+  }
   if (net.peer) {
     updateRemotes(dt);
     mpSendT -= dt; if (mpSendT <= 0) { mpSendT = 1 / 15; net.sendState(myNetState()); }
@@ -1201,6 +1227,8 @@ for (const b of $$('#modeTabs button')) b.onclick = () => { setGameMode(b.datase
 $('#mapSel').innerHTML = Object.entries(MAPS).map(([k, m]) => `<option value="${k}">${m.name}: ${m.about}</option>`).join('');
 $('#mapSel').value = state.settings.map;
 $('#mapSel').onchange = e => changeMap(e.target.value);
+$('#gateSizeSel').value = String(state.settings.gateScale);
+$('#gateSizeSel').onchange = e => { state.settings.gateScale = +e.target.value; save(); if (world && mode === 'fly') { ensureWorld(); resetQuad(); toast('Gate size changed', 1200); } };
 $('#lookSel').value = state.settings.look; $('#lookSel').onchange = e => { state.settings.look = e.target.value; save(); };
 $('#ghostChk').checked = state.settings.ghost; $('#ghostChk').onchange = e => { state.settings.ghost = e.target.checked; save(); };
 $('#mpBtn').onclick = openMP;
