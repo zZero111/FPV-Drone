@@ -26,6 +26,7 @@ try {
     state.settings = Object.assign(clone(DEFAULT_SETTINGS), s.settings || {});
     if (!state.settings.v2) { state.settings.v2 = true; state.settings.mode = 'easy'; state.settings.crash = 'tough'; } // new easier defaults
     state.tune = Object.assign(clone(DEFAULT_TUNE), s.tune || {});
+    if (!state.settings.v3) { state.settings.v3 = true; state.tune.easyAngle = Math.max(40, state.tune.easyAngle || 0); state.tune.angleHold = true; } // faster Easy mode + height hold in Angle
     state.pad = Object.assign(clone(DEFAULT_PAD), s.pad || {});
     normalizeBuild(state.build);
     state.touch = Object.assign(clone(DEFAULT_TOUCH), s.touch || {});
@@ -239,13 +240,14 @@ function initTune() {
   const RP = { beginner: [[45, 380, 0.4], [45, 380, 0.4], [45, 300, 0.2]], intermediate: [[70, 670, 0.54], [70, 670, 0.54], [70, 540, 0]], pro: [[110, 900, 0.62], [110, 900, 0.62], [90, 700, 0.3]], cine: [[35, 420, 0.35], [35, 420, 0.35], [30, 280, 0.2]] };
   const rp = $('#rateProfile'); rp.value = state.settings.rateProfile || 'intermediate';
   rp.onchange = () => { state.settings.rateProfile = rp.value; if (RP[rp.value]) { const [r, p, y] = RP[rp.value]; state.tune.rates = { roll: [...r], pitch: [...p], yaw: [...y] }; initTune(); drawRates(); } save(); toast('Rates: ' + rp.options[rp.selectedIndex].text, 1200); };
+  const ah = $('#angleHold'); ah.checked = state.tune.angleHold !== false; ah.onchange = () => { state.tune.angleHold = ah.checked; save(); };
   const tcp = $('#tiltComp'); tcp.checked = state.tune.tiltComp !== false; tcp.onchange = () => { state.tune.tiltComp = tcp.checked; save(); };
   const tm = $('#thrMid'); tm.checked = state.tune.thrMidHover !== false; tm.onchange = () => { state.tune.thrMidHover = tm.checked; save(); };
   const am = $('#airmode'); am.checked = state.tune.airmode; am.onchange = () => { state.tune.airmode = am.checked; save(); };
   $('#resetTune').onclick = () => { state.tune = clone(DEFAULT_TUNE); initTune(); drawRates(); save(); toast('Tune reset to defaults'); };
   const e = $('#envSettings'); e.innerHTML = '';
   slider(e, 'Wind', 0, 12, 0.5, () => state.settings.wind, v => state.settings.wind = v, v => v + ' m/s');
-  slider(e, 'Easy mode speed', 12, 50, 1, () => state.tune.easyAngle ?? 30, v => state.tune.easyAngle = v, v => v <= 20 ? v + '° (gentle)' : v >= 40 ? v + '° (fast)' : v + '°');
+  slider(e, 'Easy mode speed', 15, 55, 1, () => state.tune.easyAngle ?? 40, v => state.tune.easyAngle = v, v => v <= 20 ? v + '° (gentle)' : v >= 40 ? v + '° (fast)' : v + '°');
   slider(e, 'Camera FOV', 70, 150, 1, () => state.settings.fov, v => state.settings.fov = v, v => v + '°');
   const S = state.settings;
   const bindSel = (id, key, after) => { const el = $(id); el.value = String(S[key]); el.onchange = () => { S[key] = el.type === 'checkbox' ? el.checked : el.value; save(); after && after(); }; if (el.type === 'checkbox') el.checked = !!S[key]; };
@@ -976,7 +978,7 @@ function flyFrame(dt) {
   quad.setInputs(o.thr, o.roll, o.pitch, o.yaw);
   input.sens = state.settings.touchSens || 1;
   // Easy mode: just push up to take off (auto-arm)
-  if (!paused && quad.mode === 'easy' && !quad.armed && !quad.crashed && o.thr > 0.72 && !spec.stats.errors.length && !(mpEvent && mpEvent.phase === 'count' && !mpEvent.over)) {
+  if (!paused && quad.heightHold && !quad.armed && !quad.crashed && o.thr > 0.72 && !spec.stats.errors.length && !(mpEvent && mpEvent.phase === 'count' && !mpEvent.over)) {
     quad.armed = true; quad.iTerm = [0, 0, 0]; quad.altI = 0; quad.landed = true; toast('Taking off', 800);
   }
   if (!paused && quad.crashed && state.settings.autoRespawn) { respawnT += dt; if (respawnT > 1.6) respawn(); }
@@ -1070,7 +1072,7 @@ function flyFrame(dt) {
   // lost-model buzzer
   if (spec.extras && spec.extras.buzzer && quad.crashed) { buzzT -= dt; if (buzzT <= 0) { buzzT = 0.9; audio.beep(); } } else buzzT = 0.6;
   $('#static').style.opacity = state.settings.staticFx && view === 'fpv' ? Math.min(1, staticT * 2) : 0;
-  input.setCenterThrottle(quad.mode === 'easy');
+  input.setCenterThrottle(quad.heightHold);
   input.easySteer = state.tune.easySteer !== false;
   input.showSticks = state.settings.sticks; input.draw();
   // analog video breaks up with range from the start point and when crashed

@@ -221,7 +221,12 @@ export class Input {
     const c = this.pad;
     const ax = (ch) => {
       const a = c[ch]; let v;
-      if (a.btn != null) v = ((gp.buttons[a.btn] && gp.buttons[a.btn].value) || 0) * 2 - 1; // trigger 0..1 -> -1..1
+      if (a.btn != null) {
+        const tv = i => (gp.buttons[i] && gp.buttons[i].value) || 0;
+        // height-hold modes: right trigger climbs, left trigger sinks, both released = hold height
+        if (ch === 'thr' && this.centerThr) return Math.max(-1, Math.min(1, tv(a.btn) - tv(a.btn === 7 ? 6 : 7)));
+        v = tv(a.btn) * 2 - 1; // trigger 0..1 -> -1..1
+      }
       else v = normAxis(gp.axes[a.axis] ?? 0, c.cal[a.axis]);
       if (a.inv) v = -v;
       return v;

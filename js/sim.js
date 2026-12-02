@@ -226,7 +226,7 @@ export const DEFAULT_TUNE = {
   rates: { roll: [70, 670, 0.54], pitch: [70, 670, 0.54], yaw: [70, 540, 0.0] },
   pid: { p: 1, i: 1, d: 1, ff: 1 },
   angleMax: 55, airmode: true, idle: 0.055, gyroLpf: 150,
-  thrMidHover: true, thrExpo: 0.35, easySteer: true, easyAngle: 30,
+  thrMidHover: true, thrExpo: 0.35, easySteer: true, easyAngle: 40, angleHold: true,
 };
 
 // ---------- the simulation ----------
@@ -266,10 +266,12 @@ export class Quad {
     this.auth = [ax * dTdc, 4 * (dQdc + s.Jrot * dWdc * 15), az * dTdc];
   }
   get grounded() { return this.time - (this.lastContact ?? -9) < 0.25; }
+  // Easy, and Angle with "height hold" on: throttle stick = climb / sink, centre = hold height
+  get heightHold() { return this.mode === 'easy' || (this.mode === 'angle' && this.tune.angleHold !== false); }
   setInputs(thr, roll, pitch, yaw) { this.in = [thr, roll, pitch, yaw]; }
   arm(on, lenient) {
     if (on && (this.crashed)) return 'CRASHED: reset first';
-    if (on && this.in && this.in[0] > (this.mode === 'easy' || lenient ? 0.6 : 0.06)) return 'THROTTLE';
+    if (on && this.in && this.in[0] > (this.heightHold || lenient ? 0.6 : 0.06)) return 'THROTTLE';
     if (on && this.spec.stats.errors.length) return 'BUILD INVALID';
     this.armed = on; if (on) { this.iTerm = [0, 0, 0]; this.altI = 0; this.landed = true; }
     return '';
@@ -307,10 +309,11 @@ export class Quad {
       // target up vector in world: pitch forward tilts up toward heading, roll right tilts up to the right
       const ch = Math.cos(hd), sh = Math.sin(hd);
       let tp = pIn * maxA, tr = rIn * maxA;
-      if (easy && !this.landed) { // auto-brake: lean against drift when the stick is released
+      if (easy && Math.abs(pIn) > 0.85) tp += Math.sign(pIn) * (Math.abs(pIn) - 0.85) / 0.15 * 15 * Math.PI / 180; // full stick = speed boost
+      if (easy && !this.landed) { // auto-brake: lean against drift, only once the stick is (nearly) released
         const vf = this.v[0] * sh - this.v[2] * ch, vr = this.v[0] * ch + this.v[2] * sh;
-        tp += -clamp(0.07 * vf, -0.45, 0.45) * (1 - Math.abs(pIn));
-        tr += -clamp(0.07 * vr, -0.45, 0.45) * (1 - Math.abs(rIn));
+        tp += -clamp(0.07 * vf, -0.45, 0.45) * Math.max(0, 1 - Math.abs(pIn) / 0.15);
+        tr += -clamp(0.07 * vr, -0.45, 0.45) * Math.max(0, 1 - Math.abs(rIn) / 0.15);
       }
       // heading forward (sh, 0, -ch), right (ch, 0, sh)
       let ux = Math.sin(tp) * sh + Math.sin(tr) * ch, uz = -Math.sin(tp) * ch + Math.sin(tr) * sh;
@@ -345,8 +348,9 @@ export class Quad {
       u[i] = Iax[i] * alphaDes / (this.auth[i] * aScale);
     }
     // mixer (x: front motors raise nose? torque_x = -z*T, front z<0 => +x torque)
-    let thr = easy ? this.altHold(thrIn, dt) : this.throttleCurve(thrIn);
-    if (!easy && this.mode !== 'acro' && t.tiltComp !== false && thr > 0.05) { // keep height when tilting in Angle / Horizon
+    const hold = this.heightHold;
+    let thr = hold ? this.altHold(thrIn, dt) : this.throttleCurve(thrIn);
+    if (!hold && this.mode !== 'acro' && t.tiltComp !== false && thr > 0.05) { // keep height when tilting in Angle / Horizon
       const up = qRot(this.q, 0, 1, 0, [0, 0, 0])[1];
       thr = Math.min(1, thr / Math.sqrt(Math.max(0.55, up)));
     }
@@ -382,16 +386,22 @@ export class Quad {
   altHold(x, dt) {
     const s = this.spec;
     let st = (clamp(x, 0, 1) - 0.5) * 2;
-    st = Math.abs(st) < 0.08 ? 0 : (st - Math.sign(st) * 0.08) / 0.92;
-    const vzDes = st > 0 ? st * 5 : st * 3.5;
+    // wide centre zone + gentle curve, so brushing the stick while steering doesn't make you climb
+    st = Math.abs(st) < 0.15 ? 0 : Math.sign(st) * Math.pow((Math.abs(st) - 0.15) / 0.85, 1.6);
+    let vzDes = st > 0 ? st * 6 : st * 4;
+    // stick centred: lock the current height and hold it (corrects sag when flying fast)
+    if (st === 0) { if (this.zRef == null) this.zRef = this.p[1]; vzDes = clamp(1.8 * (this.zRef - this.p[1]), -2, 2); }
+    else this.zRef = null;
     if (this.contactNow && vzDes <= 0.05 && this.v[1] < 0.3) this.landed = true;
-    if (this.landed) { if (vzDes > 0.4) this.landed = false; else { this.altI = 0; return 0; } }
+    if (this.landed) { if (vzDes > 0.4) { this.landed = false; this.zRef = null; } else { this.altI = 0; this.zRef = null; return 0; } }
     const err = vzDes - this.v[1];
-    if (Math.abs(st) < 0.3) this.altI = clamp((this.altI || 0) + err * dt, -3, 3);
+    if (Math.abs(st) < 0.3) this.altI = clamp((this.altI || 0) + err * dt, -6, 6);
+    // props make less thrust at speed (air rushing through them): feed forward a bit more throttle
+    const spd = Math.hypot(this.v[0], this.v[2]);
     const aDes = 4 * err + 2 * this.altI;
     const up = qRot(this.q, 0, 1, 0, [0, 0, 0])[1];
     const W = s.mass * G, Treq = Math.max(0, s.mass * (G + aDes) / Math.max(0.5, up));
-    return clamp(s.stats.hoverDuty * Math.sqrt(Treq / W) * (s.cells * 3.8) / Math.max(1, this.vbatt), 0, 1);
+    return clamp(s.stats.hoverDuty * Math.sqrt(Treq / W) * (s.cells * 3.8) / Math.max(1, this.vbatt) * (1 + spd * 0.012), 0, 1);
   }
 
   step(dt, world) {

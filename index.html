@@ -240,6 +240,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <h3>PID &amp; filters</h3>
     <div id="pids"></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="airmode" type="checkbox"> Air mode (full control at zero throttle)</label></div>
+    <div class="row"><label style="margin:0;color:var(--text)"><input id="angleHold" type="checkbox"> Angle mode: hold height (throttle stick = up / down, centre = hold)</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltComp" type="checkbox"> Angle/Horizon: add throttle when tilting (keeps height)</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="thrMid" type="checkbox"> Mid-stick = hover throttle (throttle curve)</label></div>
     <div class="row"><span class="grow muted">Start in flight mode</span><select id="modeSel" style="width:auto"><option value="easy">Easy (self-level + height hold)</option><option value="angle">Angle (self-level)</option><option value="horizon">Horizon</option><option value="acro">Acro (rate, real FPV)</option></select></div>
@@ -381,7 +382,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
 <div id="help"><div class="card help">
   <h2>How to fly</h2>
   <ol>
-    <li>You start in <b>EASY</b> mode. Push the <b>left stick up</b> to take off. Left stick: up/down, let go = hold height. Right stick: forward and turn. Let go and it stops.</li>
+    <li>You start in <b>EASY</b> mode. Push the <b>left stick up</b> to take off (gamepad with trigger throttle: RT up, LT down, let go = hold). Left stick: up/down, let go = hold height. Right stick: forward and turn. Let go and it stops.</li>
     <li>Open the menu (☰) to pick a <b>map</b> (Valley, City, Coast, Stadium) and a <b>game mode</b>: 🏁 Race (tracks, medals, best-lap ghost), 🤸 Freestyle (trick score), 🏅 Challenges, 🕊️ Free fly.</li>
     <li>Follow the <b style="color:#40ffb0">green diamond</b> to the next gate. Crashed? You respawn at the last gate.</li>
     <li>Freestyle: flips, rolls, power loops, dives, flying close to things and threading named gaps all score. Chain them for a combo.</li>
