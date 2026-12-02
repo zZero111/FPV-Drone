@@ -391,7 +391,10 @@ export class Quad {
     let vzDes = st > 0 ? st * 10 : st * 6; // climb up to 10 m/s, sink 6 m/s
     if (st > 0.9) vzDes = 10 + (st - 0.9) / 0.1 * 40; // last bit of stick: punch out at full power
     // stick centred: lock the current height and hold it (corrects sag when flying fast)
-    if (st === 0) { if (this.zRef == null) this.zRef = this.p[1]; vzDes = clamp(1.8 * (this.zRef - this.p[1]), -2, 2); }
+    if (st === 0) { // brake first, then lock the height where the quad actually stops
+      if (this.zRef == null) { vzDes = 0; if (Math.abs(this.v[1]) < 0.8) this.zRef = this.p[1]; }
+      else vzDes = clamp(1.8 * (this.zRef - this.p[1]), -2, 2);
+    }
     else this.zRef = null;
     if (this.contactNow && vzDes <= 0.05 && this.v[1] < 0.3) this.landed = true;
     if (this.landed) { if (vzDes > 0.4) { this.landed = false; this.zRef = null; } else { this.altI = 0; this.zRef = null; return 0; } }
