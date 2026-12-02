@@ -180,6 +180,11 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
 #wrongWay { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); display: none; pointer-events: none; z-index: 8; text-align: center; font: 900 44px system-ui; color: #fff; background: rgba(200,20,30,.82); padding: 8px 22px; border-radius: 12px; letter-spacing: 2px; animation: blink .5s steps(2) infinite; }
 #wrongWay small { display: block; font: 700 14px system-ui; letter-spacing: 0; }
 @media (max-height: 520px) { #wrongWay { font-size: 30px; top: 20%; } }
+#ctlTabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 6px 0 4px; }
+#ctlTabs button { padding: 8px 4px; font-size: 12px; font-weight: 700; }
+#ctlTabs button.on { background: var(--accent); color: #1a1006; border-color: var(--accent); }
+#tab-controls .sub { display: none; } #tab-controls .sub.on { display: block; }
+.kbmPanel .row label { color: var(--text); margin: 0; }
 #toast { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%) translateY(20px); background: rgba(10,12,16,.88); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px; font-weight: 600; opacity: 0; transition: .2s; pointer-events: none; z-index: 40; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translateX(-50%); }
 #rotateHint { display: none; position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.85); padding: 12px 18px; border-radius: 12px; z-index: 15; pointer-events: none; text-align: center; }
@@ -260,6 +265,12 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
   </section>
 
   <section class="tab" id="tab-controls">
+    <div id="ctlTabs"><button data-sub="kbm">⌨️ Keyboard &amp; mouse</button><button data-sub="pad">🎮 Controller</button><button data-sub="touch">📱 Touch</button></div>
+    <div class="sub" data-sub="kbm"><div class="kbmPanel"></div>
+      <h3>Keys</h3>
+      <p class="help muted"><kbd>W</kbd>/<kbd>S</kbd> throttle (Easy: up/down), <kbd>A</kbd>/<kbd>D</kbd> turn, arrow keys tilt, <kbd>Shift</kbd> full stick, <kbd>Ctrl</kbd> fine, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>L</kbd> low/high rates, <kbd>T</kbd> hold to flip over, <kbd>[</kbd>/<kbd>]</kbd> camera tilt, <kbd>R</kbd> reset, <kbd>Enter</kbd> chat, <kbd>Esc</kbd>/<kbd>P</kbd> menu.</p>
+    </div>
+    <div class="sub" data-sub="pad">
     <h3>Controller / radio</h3>
     <p id="padStatus" class="muted"></p>
     <div class="row"><span class="grow muted">Layout</span><select id="padPreset" style="width:auto"><option value="gamepad">Gamepad (mode 2, left stick = throttle)</option><option value="gamepadTrig">Gamepad, throttle on right trigger (RT)</option><option value="gamepad1">Gamepad (mode 1)</option><option value="radio">RC radio, USB joystick (AETR)</option><option value="custom">Custom</option></select></div>
@@ -283,6 +294,8 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <div class="row"><button id="calBtn">Calibrate sticks</button><button id="calClear" class="ghost">Clear</button></div>
     <div id="axes"></div>
     <div id="chanOut"></div>
+    </div>
+    <div class="sub" data-sub="touch">
     <h3>Touch controls</h3>
     <div class="row"><span class="grow muted">Stick mode</span><select id="stickMode" style="width:auto">
       <option value="2">Mode 2: throttle left (most common)</option><option value="1">Mode 1: throttle right</option>
@@ -291,17 +304,12 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltChk" type="checkbox"> Tilt phone to fly (replaces the pitch/roll stick)</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="tiltInvP" type="checkbox"> Invert tilt forward/back</label>&nbsp;&nbsp;<label style="margin:0;color:var(--text)"><input id="tiltInvR" type="checkbox"> Invert tilt left/right</label></div>
     <div class="row"><label style="margin:0;color:var(--text)"><input id="vibrateChk" type="checkbox"> Vibrate on crash</label></div>
-    <h3>Keyboard &amp; mouse</h3>
-    <p class="muted" style="margin:4px 0">Keys ease in instead of snapping to full stick. Hold <kbd>Shift</kbd> for full stick, <kbd>Ctrl</kbd> for fine control.</p>
-    <div id="kbmSliders"></div>
-    <div class="row"><label style="margin:0;color:var(--text)"><input id="mouseChk" type="checkbox"> Steer with the mouse (click the screen in flight, <kbd>Esc</kbd> to release)</label></div>
-    <div class="row"><span class="grow muted">Mouse left/right controls</span><select id="mouseXSel" style="width:auto"><option value="roll">Roll (tilt sideways)</option><option value="yaw">Yaw (turn)</option></select></div>
-    <div class="row"><label style="margin:0;color:var(--text)"><input id="mouseInv" type="checkbox"> Invert mouse up/down</label></div>
     <h3>Other inputs</h3>
     <div class="help">
       <p><b>Touch:</b> left stick = throttle (stays where you leave it) + yaw, right stick = pitch + roll. Buttons along the top arm, change mode, camera and reset.</p>
       <p><b>Keyboard:</b> <kbd>Shift</kbd> full stick, <kbd>Ctrl</kbd> fine, <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>X</kbd> cut throttle, <kbd>A</kbd>/<kbd>D</kbd> yaw, arrow keys pitch/roll, <kbd>Space</kbd> arm, <kbd>M</kbd> mode, <kbd>C</kbd> camera, <kbd>R</kbd> reset, <kbd>Esc</kbd>/<kbd>P</kbd> menu.</p>
       <p><b>Controllers:</b> any gamepad (Xbox, PlayStation, Switch Pro, generic USB/Bluetooth) or an RC radio in USB joystick mode. Press a button once so the browser sees it. Standard gamepads: RB arm, LB mode, Y reset, A camera, Start pause.</p>
+    </div>
     </div>
   </section>
 </div>
@@ -380,6 +388,7 @@ details summary { cursor: pointer; color: var(--accent); font-weight: 700; margi
     <button id="mpBtn2">👥 Multiplayer</button>
     <button id="replayBtn">🎬 Watch replay (last 60 s)</button>
     <div class="slider"><label>Camera uptilt</label><input id="flyCamTilt" type="range" min="0" max="60" step="1"><span id="flyCamTiltV"></span></div>
+    <details id="kbmPause"><summary>⌨️ Keyboard &amp; mouse settings</summary><div class="kbmPanel"></div></details>
     <button id="tiltBtn">Re-centre tilt</button>
     <button id="helpBtn">How to fly</button>
     <button id="garageBtn">Back to garage</button>

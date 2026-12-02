@@ -314,16 +314,7 @@ function initControls() {
   slider(tc, 'Tilt sensitivity', 0.5, 2, 0.05, () => T.tiltSens, v => { T.tiltSens = v; input.setTouchOptions(T); }, v => Math.round(v * 100) + '%');
   const chk = (id, key, after) => { const el = $(id); el.checked = !!T[key]; el.onchange = () => { T[key] = el.checked; input.setTouchOptions(T); save(); after && after(); }; };
   chk('#tiltChk', 'tilt', () => { if (T.tilt) input.enableTilt().then(ok => toast(ok ? 'Tilt control on. It re-centres to however you hold the phone when you start flying' : 'Tilt not available on this device', 2800)); });
-  // keyboard & mouse
-  const KM = state.kbm, kc = $('#kbmSliders'); kc.innerHTML = '';
-  slider(kc, 'Key ramp time', 0, 0.8, 0.05, () => KM.ramp, v => KM.ramp = v, v => v < 0.03 ? 'instant' : v.toFixed(2) + ' s');
-  slider(kc, 'Key strength', 0.3, 1, 0.05, () => KM.strength, v => KM.strength = v, v => Math.round(v * 100) + '%');
-  slider(kc, 'Curve (expo)', 0, 0.8, 0.05, () => KM.expo, v => KM.expo = v, v => Math.round(v * 100) + '%');
-  slider(kc, 'Mouse sensitivity', 0.3, 3, 0.05, () => KM.mouseSens, v => KM.mouseSens = v, v => Math.round(v * 100) + '%');
-  slider(kc, 'Mouse re-centre', 0, 6, 0.25, () => KM.mouseReturn, v => KM.mouseReturn = v, v => v === 0 ? 'stays put' : v.toFixed(1) + '/s');
-  const mc = $('#mouseChk'); mc.checked = !!KM.mouse; mc.onchange = () => { KM.mouse = mc.checked; save(); if (mc.checked) toast('In flight: click the screen to steer with the mouse, Esc to release', 3500); };
-  const mi = $('#mouseInv'); mi.checked = !!KM.mouseInvY; mi.onchange = () => { KM.mouseInvY = mi.checked; save(); };
-  const mxs = $('#mouseXSel'); mxs.value = KM.mouseX; mxs.onchange = () => { KM.mouseX = mxs.value; save(); };
+  for (const el of $$('.kbmPanel')) buildKbmUI(el);
   chk('#tiltInvP', 'tiltInvP'); chk('#tiltInvR', 'tiltInvR'); chk('#vibrateChk', 'vibrate');
   const swSel = (id, key) => {
     const el = $(id);
@@ -439,6 +430,32 @@ function wizardTick(gp) {
   $('#wizState').textContent = `✓ Axis ${best}${v < rest ? ' (inverted)' : ''}. Let go.`;
   wiz.wait = true; setTimeout(() => wizardNext(), 700);
 }
+// keyboard & mouse settings (shown in the Controls tab and the pause menu)
+function buildKbmUI(el) {
+  const KM = state.kbm;
+  el.innerHTML = `<h3>Keyboard &amp; mouse</h3>
+    <p class="muted" style="margin:4px 0">Keys ease in instead of snapping to full stick. Hold <kbd>Shift</kbd> for full stick, <kbd>Ctrl</kbd> for fine control.</p>
+    <div class="kbmSl"></div>
+    <div class="row"><label><input class="kMouse" type="checkbox"> Steer with the mouse (click the screen in flight, <kbd>Esc</kbd> to release)</label></div>
+    <div class="row"><span class="grow muted">Mouse left/right</span><select class="kMx" style="width:auto"><option value="roll">Roll (tilt sideways)</option><option value="yaw">Yaw (turn)</option></select></div>
+    <div class="row"><label><input class="kInv" type="checkbox"> Invert mouse up/down</label></div>`;
+  const kc = el.querySelector('.kbmSl');
+  const sync = () => { for (const other of $$('.kbmPanel')) if (other !== el) buildKbmUI(other); };
+  const sl = (label, min, max, step, key, fmt) => slider(kc, label, min, max, step, () => KM[key], v => { KM[key] = v; clearTimeout(buildKbmUI.t); buildKbmUI.t = setTimeout(sync, 400); }, fmt);
+  sl('Key ramp time', 0, 0.8, 0.05, 'ramp', v => v < 0.03 ? 'instant' : v.toFixed(2) + ' s');
+  sl('Key strength', 0.3, 1, 0.05, 'strength', v => Math.round(v * 100) + '%');
+  sl('Curve (expo)', 0, 0.8, 0.05, 'expo', v => Math.round(v * 100) + '%');
+  sl('Mouse sensitivity', 0.3, 3, 0.05, 'mouseSens', v => Math.round(v * 100) + '%');
+  sl('Mouse re-centre', 0, 6, 0.25, 'mouseReturn', v => v === 0 ? 'stays put' : v.toFixed(1) + '/s');
+  const mc = el.querySelector('.kMouse'); mc.checked = !!KM.mouse; mc.onchange = () => { KM.mouse = mc.checked; save(); sync(); if (mc.checked) toast('In flight: click the screen to steer with the mouse, Esc to release', 3500); };
+  const mi = el.querySelector('.kInv'); mi.checked = !!KM.mouseInvY; mi.onchange = () => { KM.mouseInvY = mi.checked; save(); sync(); };
+  const mx = el.querySelector('.kMx'); mx.value = KM.mouseX; mx.onchange = () => { KM.mouseX = mx.value; save(); sync(); };
+}
+function showCtlSub(sub) { $$('#ctlTabs button').forEach(b => b.classList.toggle('on', b.dataset.sub === sub)); $$('#tab-controls .sub').forEach(s => s.classList.toggle('on', s.dataset.sub === sub)); }
+for (const b of $$('#ctlTabs button')) b.onclick = () => showCtlSub(b.dataset.sub);
+// open on the input you're most likely using
+showCtlSub((navigator.getGamepads && [...navigator.getGamepads()].some(p => p && p.connected)) ? 'pad' : matchMedia('(pointer: coarse)').matches ? 'touch' : 'kbm');
+addEventListener('gamepadconnected', () => showCtlSub('pad'), { once: true });
 function updateControlsTab() {
   const gp = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(p => p && p.connected);
   $('#padStatus').textContent = gp ? `Connected: ${gp.id}${gp.mapping === 'standard' ? ' (standard layout: Start = pause)' : ''}` : 'No controller detected. Plug in a gamepad or your radio (USB joystick mode) and press any button.';
